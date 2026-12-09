@@ -3,7 +3,12 @@ package ru.denis.dock;
 import android.accessibilityservice.AccessibilityService;
 import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.drawable.Drawable;
+import android.widget.ImageView;
+import android.widget.FrameLayout;
+import android.text.TextUtils;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
@@ -47,6 +52,15 @@ public class KeyService extends AccessibilityService {
 
     private static final String TAG = "DockKey";
 
+    /** Raw scan codes of this Xiaomi remote: the right-hand button sends KEY_COMPOSE, the mic sends KEY_F5. */
+    private static final int SCAN_RIGHT_BUTTON = 127;
+    private static final int SCAN_MIC = 63;
+
+    static KeyService instance;
+    private LinearLayout msgStack;
+    private boolean msgShown = false;
+    private Runnable sleepTask;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager wm;
     private View filter;
@@ -62,6 +76,7 @@ public class KeyService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        instance = this;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         current = prefs().getInt("preset", 0);
         addFilter();
@@ -78,8 +93,19 @@ public class KeyService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent e) {
-        Log.d(TAG, "key code=" + e.getKeyCode() + " action=" + e.getAction() + " repeat=" + e.getRepeatCount());
-        if (e.getKeyCode() != KeyEvent.KEYCODE_MENU) return false;
+        Log.d(TAG, "key code=" + e.getKeyCode() + " scan=" + e.getScanCode() + " action=" + e.getAction());
+        boolean mic = e.getScanCode() == SCAN_MIC || e.getKeyCode() == KeyEvent.KEYCODE_VOICE_ASSIST
+                || e.getKeyCode() == KeyEvent.KEYCODE_SEARCH;
+        if (mic) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                Intent i = new Intent(this, VoiceActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(i);
+            }
+            return true;
+        }
+        boolean right = e.getScanCode() == SCAN_RIGHT_BUTTON || e.getKeyCode() == KeyEvent.KEYCODE_MENU;
+        if (!right) return false;
         if (e.getAction() == KeyEvent.ACTION_UP) {
             long now = SystemClock.uptimeMillis();
             // first press only shows the card; further presses within it move to the next preset
@@ -137,6 +163,138 @@ public class KeyService extends AccessibilityService {
         } catch (Exception ex) {
             Log.w(TAG, "brightness", ex);
         }
+    }
+
+    /** Called by the voice assistant. */
+    void setPreset(int p) {
+        current = Math.max(0, Math.min(NAME.length - 1, p));
+        apply(current, true);
+        showHud();
+    }
+
+    /** Sleep timer: after the delay the TV goes to standby (screen lock = standby on TV). */
+    void sleepIn(long ms) {
+        if (sleepTask != null) handler.removeCallbacks(sleepTask);
+        if (ms <= 0) {
+            sleepTask = null;
+            return;
+        }
+        sleepTask = () -> {
+            try {
+                performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+            } catch (Exception ex) {
+                Log.w(TAG, "sleep", ex);
+            }
+        };
+        handler.postDelayed(sleepTask, ms);
+    }
+
+    // ------------------------------------------------------------- message cards
+
+    /** A notification card in the top-right corner, over any app or film. */
+    void showMessage(String app, Drawable appIcon, Drawable avatar, String title, String text, String account) {
+        handler.post(() -> {
+            if (msgStack == null) {
+                msgStack = new LinearLayout(this);
+                msgStack.setOrientation(LinearLayout.VERTICAL);
+            }
+            if (!msgShown) {
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                        PixelFormat.TRANSLUCENT);
+                lp.gravity = Gravity.TOP | Gravity.END;
+                lp.x = dp(28);
+                lp.y = dp(28);
+                try {
+                    wm.addView(msgStack, lp);
+                    msgShown = true;
+                } catch (Exception ex) {
+                    Log.w(TAG, "msg", ex);
+                    return;
+                }
+            }
+            while (msgStack.getChildCount() >= 3) msgStack.removeViewAt(0);
+            View card = buildCard(app, appIcon, avatar, title, text, account);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(470), -2);
+            clp.bottomMargin = dp(10);
+            msgStack.addView(card, clp);
+            card.setTranslationX(dp(500));
+            card.setAlpha(0f);
+            card.animate().translationX(0).alpha(1f).setDuration(420)
+                    .setInterpolator(new OvershootInterpolator(0.8f)).start();
+            handler.postDelayed(() -> card.animate().translationX(dp(500)).alpha(0f).setDuration(350)
+                    .withEndAction(() -> {
+                        msgStack.removeView(card);
+                        if (msgStack.getChildCount() == 0 && msgShown) {
+                            try {
+                                wm.removeView(msgStack);
+                            } catch (Exception ignored) {
+                            }
+                            msgShown = false;
+                        }
+                    }).start(), 8000);
+        });
+    }
+
+    private View buildCard(String app, Drawable appIcon, Drawable avatar, String title, String text, String account) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setPadding(dp(16), dp(14), dp(18), dp(14));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF02A2A2E);
+        bg.setCornerRadius(dp(22));
+        bg.setStroke(dp(1), 0x26FFFFFF);
+        card.setBackground(bg);
+        card.setElevation(dp(10));
+
+        FrameLayout pic = new FrameLayout(this);
+        ImageView av = new ImageView(this);
+        av.setImageDrawable(avatar != null ? avatar : appIcon);
+        av.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        av.setClipToOutline(true);
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(0xFF3A3A3C);
+        av.setBackground(circle);
+        pic.addView(av, new FrameLayout.LayoutParams(dp(56), dp(56)));
+        if (avatar != null && appIcon != null) {
+            ImageView badge = new ImageView(this);
+            badge.setImageDrawable(appIcon);
+            FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.BOTTOM | Gravity.END);
+            pic.addView(badge, bl);
+        }
+        card.addView(pic, new LinearLayout.LayoutParams(dp(60), dp(60)));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(14), 0, 0, 0);
+        TextView head = new TextView(this);
+        head.setText((app + (TextUtils.isEmpty(account) ? "" : "  ·  " + account) + "  ·  сейчас").toUpperCase());
+        head.setTextColor(0x99FFFFFF);
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        head.setLetterSpacing(0.05f);
+        col.addView(head);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setPadding(0, dp(3), 0, 0);
+        col.addView(t);
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextColor(0xD9FFFFFF);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        b.setMaxLines(2);
+        b.setEllipsize(TextUtils.TruncateAt.END);
+        b.setPadding(0, dp(2), 0, 0);
+        col.addView(b);
+        card.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        return card;
     }
 
     // ------------------------------------------------------------- iOS-style card
@@ -242,6 +400,7 @@ public class KeyService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        instance = null;
         try {
             if (filter != null) wm.removeView(filter);
         } catch (Exception ignored) {
