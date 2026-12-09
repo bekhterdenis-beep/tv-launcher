@@ -182,7 +182,7 @@ final class Assistant {
 
         // screen presets
         int preset = -1;
-        if (has(q, "режим", "сделай", "включи", "экран")) {
+        if (has(q, "режим", "экран")) {
             if (has(q, "ночн", "ночь")) preset = 4;
             else if (has(q, "кино", "фильм")) preset = 2;
             else if (has(q, "сон", "сна", "спать")) preset = 5;
@@ -215,7 +215,7 @@ final class Assistant {
         }
         for (String[] c : Catalog.ITEMS) {
             for (String w : c[1].toLowerCase(RU).replace('ё', 'е').split("[\\s-]+")) {
-                if (w.length() >= 4 && q.contains(w.substring(0, 4)) && !has(q, "ютуб", "youtube")) {
+                if (w.length() >= 4 && q.contains(w.substring(0, 4)) && !has(q, "ютуб", "youtube", "погод", "будет")) {
                     home(new Intent().putExtra("wall", c[3]));
                     r.say("Включаю «" + c[1] + "».");
                     return true;
