@@ -66,8 +66,8 @@ public class NightActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         clock = new TextView(this);
-        clock.setTextColor(0xFF3C3C3C);
-        clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        clock.setTextColor(0xFF707070);
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 46);
         clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         clock.setIncludeFontPadding(false);
         FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
