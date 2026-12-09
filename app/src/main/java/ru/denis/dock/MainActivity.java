@@ -89,7 +89,7 @@ public class MainActivity extends Activity {
     private final Map<String, App> apps = new LinkedHashMap<>();
     private final List<String> dock = new ArrayList<>();
 
-    private TextView clock, date, weatherTemp, weatherLine, weatherExtra;
+    private TextView clock, weatherLine;
     private LinearLayout dockRow;
     private FrameLayout allAppsLayer;
     private GridView grid;
@@ -162,77 +162,64 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setClipChildren(false);
 
-        // Clock, top left
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
-        clock = text(110, Color.WHITE, "sans-serif-thin");
-        date = text(26, 0xE6FFFFFF, "sans-serif-light");
-        date.setPadding(dp(6), dp(8), 0, 0);
-        left.addView(clock);
-        left.addView(date);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-        lp.setMargins(dp(56), dp(40), 0, 0);
-        root.addView(left, lp);
+        // Wallpaper: layered misty mountains, drawn in code.
+        root.addView(new MountainView(this), new FrameLayout.LayoutParams(-1, -1));
 
-        // Weather, top right
-        LinearLayout right = new LinearLayout(this);
-        right.setOrientation(LinearLayout.VERTICAL);
-        right.setGravity(Gravity.END);
-        weatherTemp = text(84, Color.WHITE, "sans-serif-thin");
-        weatherLine = text(22, 0xE6FFFFFF, "sans-serif-light");
-        weatherExtra = text(18, 0xB3FFFFFF, "sans-serif-light");
-        weatherLine.setPadding(0, dp(8), 0, 0);
-        weatherExtra.setPadding(0, dp(6), 0, 0);
-        weatherTemp.setGravity(Gravity.END);
-        weatherLine.setGravity(Gravity.END);
-        weatherExtra.setGravity(Gravity.END);
-        right.addView(weatherTemp);
-        right.addView(weatherLine);
-        right.addView(weatherExtra);
-        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
-        rp.setMargins(0, dp(52), dp(56), 0);
-        root.addView(right, rp);
+        // macOS-style menu bar on top
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(22), 0, dp(22), 0);
+        bar.setBackgroundColor(0xD9F4F4F4);
+        TextView brand = barText(true);
+        brand.setText("Mi TV");
+        bar.addView(brand);
+        for (String m : new String[]{"Спальня", "Приложения", "Настройки"}) {
+            TextView t = barText(false);
+            t.setText(m);
+            t.setPadding(dp(22), 0, 0, 0);
+            bar.addView(t);
+        }
+        View spacer = new View(this);
+        bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        weatherLine = barText(false);
+        bar.addView(weatherLine);
+        clock = barText(false);
+        clock.setPadding(dp(24), 0, 0, 0);
+        bar.addView(clock);
+        root.addView(bar, new FrameLayout.LayoutParams(-1, dp(34), Gravity.TOP));
 
-        // Dock, bottom centre
-        HorizontalScrollView scroll = new HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setClipChildren(false);
-        scroll.setClipToPadding(false);
-        scroll.setFillViewport(false);
-        scroll.setPadding(dp(40), dp(70), dp(40), dp(16));
-
+        // Dock, flush with the bottom edge
         dockRow = new LinearLayout(this);
         dockRow.setOrientation(LinearLayout.HORIZONTAL);
-        dockRow.setGravity(Gravity.BOTTOM);
+        dockRow.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         dockRow.setClipChildren(false);
         dockRow.setClipToPadding(false);
-        dockRow.setPadding(dp(18), dp(12), dp(18), dp(12));
+        dockRow.setPadding(dp(14), dp(8), dp(14), dp(8));
         GradientDrawable glass = new GradientDrawable();
-        glass.setColor(0x38FFFFFF);
-        glass.setCornerRadius(dp(30));
-        glass.setStroke(dp(1), 0x55FFFFFF);
+        glass.setColor(0x8C0E3A57);
+        glass.setCornerRadii(new float[]{dp(12), dp(12), dp(12), dp(12), 0, 0, 0, 0});
+        glass.setStroke(dp(1), 0x40FFFFFF);
         dockRow.setBackground(glass);
-        scroll.addView(dockRow, new FrameLayout.LayoutParams(-2, -2));
-
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        bp.setMargins(0, 0, 0, dp(28));
-        root.addView(scroll, bp);
+        root.addView(dockRow, bp);
 
-        // All apps layer
+        // Launchpad-style all apps layer
         allAppsLayer = new FrameLayout(this);
-        allAppsLayer.setBackgroundColor(0xE6101018);
+        allAppsLayer.setBackgroundColor(0xD9082233);
         allAppsLayer.setVisibility(View.GONE);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        TextView title = text(34, Color.WHITE, "sans-serif-light");
-        title.setText("Приложения");
-        title.setPadding(dp(64), dp(40), 0, dp(20));
-        col.addView(title);
+        TextView title = text(30, Color.WHITE, "sans-serif-light");
+        title.setText("Все приложения");
+        title.setGravity(Gravity.CENTER_HORIZONTAL);
+        title.setPadding(0, dp(40), 0, dp(24));
+        col.addView(title, new LinearLayout.LayoutParams(-1, -2));
         grid = new GridView(this);
-        grid.setNumColumns(6);
-        grid.setVerticalSpacing(dp(18));
-        grid.setHorizontalSpacing(dp(18));
-        grid.setPadding(dp(56), dp(10), dp(56), dp(40));
+        grid.setNumColumns(7);
+        grid.setVerticalSpacing(dp(22));
+        grid.setHorizontalSpacing(dp(10));
+        grid.setPadding(dp(80), dp(10), dp(80), dp(40));
         grid.setClipToPadding(false);
         grid.setSelector(new GradientDrawable());
         grid.setDrawSelectorOnTop(false);
@@ -268,6 +255,24 @@ public class MainActivity extends Activity {
         return root;
     }
 
+    private TextView barText(boolean bold) {
+        TextView t = new TextView(this);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        t.setTextColor(0xFF1C1C1E);
+        t.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+        t.setSingleLine(true);
+        return t;
+    }
+
+    /** Icon size so the whole dock fits on one screen row, like macOS. */
+    private int iconSize() {
+        int n = dock.size() + 2;
+        int screen = getResources().getDisplayMetrics().widthPixels;
+        int avail = screen - dp(160) - dp(40);
+        int per = avail / Math.max(n, 1) - dp(12);
+        return Math.max(dp(40), Math.min(dp(64), per));
+    }
+
     private GradientDrawable tileBg(int color) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);
@@ -275,49 +280,65 @@ public class MainActivity extends Activity {
         return g;
     }
 
-    /** One dock icon: a name label above a rounded tile. */
-    private View dockItem(String label, Drawable icon, String glyph, int tileColor) {
+    private void roundClip(View v, final float radius) {
+        v.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
+            }
+        });
+        v.setClipToOutline(true);
+    }
+
+    /** One dock icon: a name tooltip above the icon itself (the icon is the tile). */
+    private View dockItem(String label, Drawable icon, String glyph, int tileColor, int size) {
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
         item.setGravity(Gravity.CENTER_HORIZONTAL);
         item.setClipChildren(false);
+        item.setClipToPadding(false);
         item.setFocusable(true);
         item.setFocusableInTouchMode(true);
 
-        TextView name = text(16, Color.WHITE, "sans-serif-medium");
+        TextView name = new TextView(this);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        name.setTextColor(0xFF1C1C1E);
         name.setText(label);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
-        name.setMaxWidth(dp(220));
-        name.setPadding(dp(12), dp(4), dp(12), dp(4));
+        name.setMaxWidth(dp(200));
+        name.setPadding(dp(10), dp(3), dp(10), dp(3));
         GradientDrawable pill = new GradientDrawable();
-        pill.setColor(0x99000000);
-        pill.setCornerRadius(dp(14));
+        pill.setColor(0xE6F2F2F2);
+        pill.setCornerRadius(dp(6));
         name.setBackground(pill);
         name.setAlpha(0f);
         name.setTag("label");
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, -2);
-        nlp.bottomMargin = dp(14);
+        nlp.bottomMargin = dp(10);
         item.addView(name, nlp);
 
-        FrameLayout tile = new FrameLayout(this);
-        tile.setBackground(tileBg(tileColor));
-        tile.setElevation(dp(6));
+        View tileView;
         if (icon != null) {
             ImageView iv = new ImageView(this);
             iv.setImageDrawable(icon);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            tile.addView(iv, new FrameLayout.LayoutParams(dp(70), dp(70), Gravity.CENTER));
+            tileView = iv;
         } else {
-            TextView g = text(44, Color.WHITE, "sans-serif-light");
-            g.setText(glyph);
+            TextView g = new TextView(this);
+            g.setTextSize(TypedValue.COMPLEX_UNIT_PX, size * 0.55f);
+            g.setTextColor(Color.WHITE);
             g.setGravity(Gravity.CENTER);
-            tile.addView(g, new FrameLayout.LayoutParams(-1, -1));
+            g.setIncludeFontPadding(false);
+            g.setText(glyph);
+            g.setBackground(tileBg(tileColor));
+            tileView = g;
         }
-        item.addView(tile, new LinearLayout.LayoutParams(dp(96), dp(96)));
+        roundClip(tileView, size * 0.22f);
+        item.addView(tileView, new LinearLayout.LayoutParams(size, size));
 
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-2, -2);
-        ilp.setMargins(dp(10), 0, dp(10), 0);
+        ilp.setMargins(dp(6), 0, dp(6), 0);
         item.setLayoutParams(ilp);
 
         item.setOnFocusChangeListener((v, has) -> magnify());
@@ -334,14 +355,14 @@ public class MainActivity extends Activity {
             View c = dockRow.getChildAt(i);
             if (!c.isFocusable()) continue;
             int d = focused < 0 ? 99 : Math.abs(i - focused);
-            float s = d == 0 ? 1.38f : d == 1 ? 1.14f : 1f;
-            float ty = d == 0 ? -dp(18) : d == 1 ? -dp(5) : 0;
+            float s = d == 0 ? 1.5f : d == 1 ? 1.2f : 1f;
+            float ty = d == 0 ? -dp(10) : d == 1 ? -dp(3) : 0;
             c.setPivotX(c.getWidth() / 2f);
             c.setPivotY(c.getHeight());
-            c.animate().scaleX(s).scaleY(s).translationY(ty).setDuration(160)
+            c.animate().scaleX(s).scaleY(s).translationY(ty).setDuration(150)
                     .setInterpolator(new DecelerateInterpolator()).start();
             View label = c.findViewWithTag("label");
-            if (label != null) label.animate().alpha(d == 0 ? 1f : 0f).setDuration(140).start();
+            if (label != null) label.animate().alpha(d == 0 ? 1f : 0f).setDuration(120).start();
         }
     }
 
@@ -355,11 +376,12 @@ public class MainActivity extends Activity {
         View focusedChild = dockRow.getFocusedChild();
         int focusedIndex = focusedChild == null ? -1 : dockRow.indexOfChild(focusedChild);
         dockRow.removeAllViews();
+        int size = iconSize();
 
         for (String pkg : dock) {
             App a = apps.get(pkg);
             if (a == null) continue;
-            View item = dockItem(a.label, a.icon, null, 0x26FFFFFF);
+            View item = dockItem(a.label, a.icon, null, 0, size);
             item.setOnClickListener(v -> launch(pkg));
             item.setOnLongClickListener(v -> {
                 showDockMenu(pkg);
@@ -372,18 +394,18 @@ public class MainActivity extends Activity {
         // Separator, as in the macOS dock
         View sep = new View(this);
         sep.setBackgroundColor(0x66FFFFFF);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(2), dp(80));
-        sp.setMargins(dp(10), 0, dp(10), dp(8));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(1), size);
+        sp.setMargins(dp(10), 0, dp(10), 0);
         sep.setLayoutParams(sp);
         sep.setFocusable(false);
         dockRow.addView(sep);
 
-        View all = dockItem("Все приложения", null, "▦", 0xCC3A7BFF);
+        View all = dockItem("Все приложения", null, "▦", 0xFF3A7BFF, size);
         all.setOnClickListener(v -> openAllApps());
         all.setOnKeyListener(this::dockKey);
         dockRow.addView(all);
 
-        View settings = dockItem("Настройки", null, "⚙", 0xCC6B6B78);
+        View settings = dockItem("Настройки", null, "⚙", 0xFF8E8E93, size);
         settings.setOnClickListener(v -> openSettings());
         settings.setOnKeyListener(this::dockKey);
         dockRow.addView(settings);
@@ -434,12 +456,11 @@ public class MainActivity extends Activity {
                 cell.setGravity(Gravity.CENTER_HORIZONTAL);
                 cell.setPadding(0, dp(10), 0, dp(10));
                 cell.setAlpha(0.85f);
-                FrameLayout tile = new FrameLayout(MainActivity.this);
-                tile.setBackground(tileBg(0x26FFFFFF));
                 ImageView iv = new ImageView(MainActivity.this);
                 iv.setImageDrawable(a.icon);
-                tile.addView(iv, new FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER));
-                cell.addView(tile, new LinearLayout.LayoutParams(dp(92), dp(92)));
+                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                roundClip(iv, dp(18));
+                cell.addView(iv, new LinearLayout.LayoutParams(dp(84), dp(84)));
                 TextView t = text(15, Color.WHITE, "sans-serif");
                 t.setText(a.label);
                 t.setSingleLine(true);
@@ -602,9 +623,8 @@ public class MainActivity extends Activity {
 
     private void tickClock() {
         Date now = new Date();
-        clock.setText(new SimpleDateFormat("HH:mm", RU).format(now));
-        String d = new SimpleDateFormat("EEEE, d MMMM", RU).format(now);
-        date.setText(d.substring(0, 1).toUpperCase(RU) + d.substring(1));
+        String d = new SimpleDateFormat("EE d MMM  HH:mm", RU).format(now).replace(".", "");
+        clock.setText(d.substring(0, 1).toUpperCase(RU) + d.substring(1));
         long delay = 60_000 - (System.currentTimeMillis() % 60_000) + 50;
         handler.postDelayed(this::tickClock, delay);
     }
@@ -639,19 +659,13 @@ public class MainActivity extends Activity {
                 int lo = (int) Math.round(daily.getJSONArray("temperature_2m_min").getDouble(0));
                 String[] w = describe(code, day);
                 handler.post(() -> {
-                    weatherTemp.setText(w[1] + " " + deg(t));
-                    weatherLine.setText(CITY + "  ·  " + w[0] + "  ·  ↑" + deg(hi) + "  ↓" + deg(lo));
-                    weatherExtra.setText(String.format(RU, "Ощущается %s  ·  Ветер %.0f м/с  ·  Влажность %d%%",
-                            deg(feels), wind, hum));
+                    weatherLine.setText(w[1] + " " + deg(t) + "  " + CITY + "  ·  " + w[0]
+                            + String.format(RU, "  ·  ощущ. %s  ·  %.0f м/с", deg(feels), wind));
                     weatherLoadedAt = System.currentTimeMillis();
                 });
             } catch (Exception e) {
                 handler.post(() -> {
-                    if (weatherLoadedAt == 0) {
-                        weatherTemp.setText("");
-                        weatherLine.setText(CITY);
-                        weatherExtra.setText("Погода временно недоступна");
-                    }
+                    if (weatherLoadedAt == 0) weatherLine.setText(CITY);
                 });
             }
         }).start();
@@ -681,6 +695,72 @@ public class MainActivity extends Activity {
             case 85: case 86: return new String[]{"Снегопад", "❄️"};
             case 95: case 96: case 99: return new String[]{"Гроза", "⛈️"};
             default: return new String[]{"", "☁️"};
+        }
+    }
+
+    /** Layered misty mountains (teal hills fading into a pale sky), rendered once into a bitmap. */
+    static class MountainView extends View {
+        private android.graphics.Bitmap bmp;
+
+        MountainView(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int ow, int oh) {
+            if (w <= 0 || h <= 0) return;
+            bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(bmp);
+            android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+            p.setShader(new android.graphics.LinearGradient(0, 0, 0, h * 0.62f,
+                    new int[]{0xFF86BFB0, 0xFFC9D9B4, 0xFFE9E2B3},
+                    new float[]{0f, 0.55f, 1f}, android.graphics.Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, w, h, p);
+            p.setShader(null);
+
+            int layers = 7;
+            int far = 0xFF8FC2B8, near = 0xFF07324A;
+            java.util.Random rnd = new java.util.Random(7);
+            for (int L = 0; L < layers; L++) {
+                float t = L / (float) (layers - 1);
+                float base = h * (0.47f + 0.07f * L);
+                float amp = h * (0.025f + 0.03f * t);
+                double f1 = 1.5 + rnd.nextDouble() * 2, f2 = 4 + rnd.nextDouble() * 4, f3 = 11 + rnd.nextDouble() * 8;
+                double p1 = rnd.nextDouble() * 6.28, p2 = rnd.nextDouble() * 6.28, p3 = rnd.nextDouble() * 6.28;
+                android.graphics.Path path = new android.graphics.Path();
+                path.moveTo(0, h);
+                for (int x = 0; x <= w; x += 4) {
+                    double u = x / (double) w;
+                    double y = base - amp * (Math.sin(u * f1 * 6.28 + p1) * 0.9
+                            + Math.sin(u * f2 * 6.28 + p2) * 0.35
+                            + Math.sin(u * f3 * 6.28 + p3) * 0.12);
+                    path.lineTo(x, (float) y);
+                }
+                path.lineTo(w, h);
+                path.close();
+                int col = blend(far, near, (float) Math.pow(t, 0.8));
+                p.setShader(new android.graphics.LinearGradient(0, base - amp, 0, base + h * 0.25f,
+                        col, blend(col, 0xFF04202F, 0.35f), android.graphics.Shader.TileMode.CLAMP));
+                c.drawPath(path, p);
+                p.setShader(null);
+                p.setShader(new android.graphics.LinearGradient(0, base - amp, 0, base + amp * 1.5f,
+                        0x33E9E2B3, 0x00E9E2B3, android.graphics.Shader.TileMode.CLAMP));
+                c.drawRect(0, base - amp * 2, w, base + amp * 2, p);
+                p.setShader(null);
+            }
+        }
+
+        private static int blend(int a, int b, float t) {
+            int ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+            int br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+            return 0xFF000000 | ((int) (ar + (br - ar) * t) << 16) | ((int) (ag + (bg - ag) * t) << 8)
+                    | (int) (ab + (bb - ab) * t);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            if (bmp != null) canvas.drawBitmap(bmp, 0, 0, null);
         }
     }
 }
