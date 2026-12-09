@@ -176,6 +176,42 @@ public class MainActivity extends Activity {
         loadDock();
         renderDock();
         tickClock();
+        handleVoice(getIntent());
+    }
+
+    /** Commands from the voice assistant: switch wallpaper or start picture mode. */
+    private void handleVoice(Intent intent) {
+        if (intent == null) return;
+        if (intent.hasExtra("wall")) {
+            String name = intent.getStringExtra("wall");
+            intent.removeExtra("wall");
+            if (name == null || name.isEmpty()) {
+                prefs().edit().putString(KEY_VIDEO, "").apply();
+                startVideo();
+                return;
+            }
+            File f = new File(wallDir(), name);
+            if (f.exists()) {
+                prefs().edit().putString(KEY_VIDEO, f.getAbsolutePath()).apply();
+                startVideo();
+            } else {
+                String[] c = Catalog.byFile(name);
+                if (c != null) {
+                    Wall w = new Wall();
+                    w.kind = 2;
+                    w.cat = c[0];
+                    w.title = c[1];
+                    w.emoji = c[2];
+                    w.fileName = c[3];
+                    w.url = Catalog.BASE + c[4];
+                    download(w);
+                }
+            }
+        }
+        if (intent.getBooleanExtra("picture", false)) {
+            intent.removeExtra("picture");
+            handler.postDelayed(this::enterPicture, 700);
+        }
     }
 
     @Override
@@ -214,6 +250,7 @@ public class MainActivity extends Activity {
         closeWalls();
         closeEditor();
         showDock();
+        handleVoice(intent);
     }
 
     @Override
