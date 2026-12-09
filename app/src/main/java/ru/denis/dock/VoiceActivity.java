@@ -12,6 +12,9 @@ import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -28,8 +31,6 @@ import android.widget.TextView;
 import org.json.JSONObject;
 import org.vosk.Model;
 import org.vosk.Recognizer;
-import org.vosk.android.RecognitionListener;
-import org.vosk.android.SpeechService;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -45,14 +46,13 @@ import java.util.zip.ZipInputStream;
  * Siri-like voice screen. Speech is recognised on the TV itself with Vosk (no Google services
  * needed, works offline); the Russian model (~45 MB) is downloaded once on first use.
  */
-public class VoiceActivity extends Activity implements RecognitionListener {
+public class VoiceActivity extends Activity {
 
     private static final String MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip";
     private static Model model;
     private static boolean loading = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private SpeechService speech;
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private TextView heard, answer, hint;
@@ -261,6 +261,9 @@ public class VoiceActivity extends Activity implements RecognitionListener {
 
     // ------------------------------------------------------------- listening
 
+    private volatile boolean recording = false;
+    private Thread recThread;
+
     private void listen() {
         handler.removeCallbacks(close);
         if (tts != null) tts.stop();
@@ -268,27 +271,106 @@ public class VoiceActivity extends Activity implements RecognitionListener {
         handled = false;
         ensureModel(() -> {
             stopSpeech();
-            try {
-                Recognizer rec = new Recognizer(model, 16000.0f);
-                speech = new SpeechService(rec, 16000.0f);
-                speech.startListening(this, 9000);
-                heard.setText("Говорите…");
-                orb.setMode(1);
-            } catch (Exception e) {
-                show("Микрофон недоступен: " + e.getMessage(), true);
-            }
+            heard.setText("Говорите…");
+            orb.setMode(1);
+            recording = true;
+            recThread = new Thread(this::recordLoop, "voice-rec");
+            recThread.start();
         });
     }
 
-    private void stopSpeech() {
-        if (speech != null) {
-            try {
-                speech.stop();
-                speech.shutdown();
-            } catch (Exception ignored) {
+    /** Own capture loop: the remote's mic needs a moment to start streaming, so empty reads are tolerated. */
+    private void recordLoop() {
+        int[] sources = {MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.DEFAULT, MediaRecorder.AudioSource.CAMCORDER};
+        int rate = 16000;
+        int min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+        int bufSize = Math.max(min, 8192);
+        short[] buf = new short[2048];
+        Recognizer rec = null;
+        String lastPartial = "";
+        String usedSource = "";
+        try {
+            rec = new Recognizer(model, rate);
+            long deadline = SystemClock.uptimeMillis() + 10000;
+            long lastVoice = 0;
+            boolean gotAudio = false;
+            for (int si = 0; si < sources.length && recording && !gotAudio; si++) {
+                AudioRecord ar;
+                try {
+                    ar = new AudioRecord(sources[si], rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize);
+                    if (ar.getState() != AudioRecord.STATE_INITIALIZED) {
+                        ar.release();
+                        continue;
+                    }
+                    ar.startRecording();
+                } catch (Exception e) {
+                    continue;
+                }
+                usedSource = String.valueOf(sources[si]);
+                long tryUntil = SystemClock.uptimeMillis() + 2500;
+                try {
+                    while (recording) {
+                        long now = SystemClock.uptimeMillis();
+                        int n = ar.read(buf, 0, buf.length);
+                        if (n <= 0) {
+                            if (!gotAudio && now > tryUntil) break;
+                            SystemClock.sleep(15);
+                            continue;
+                        }
+                        long sum = 0;
+                        for (int i = 0; i < n; i++) sum += Math.abs(buf[i]);
+                        float level = sum / (float) n;
+                        if (level > 1) gotAudio = true;
+                        else if (!gotAudio && now > tryUntil) break;
+                        if (level > 400) {
+                            lastVoice = now;
+                            handler.post(orb::kick);
+                        }
+                        if (rec.acceptWaveForm(buf, n)) {
+                            String t = field(rec.getResult(), "text");
+                            if (!t.isEmpty()) {
+                                final String fin = t;
+                                handler.post(() -> finishWith(fin));
+                                return;
+                            }
+                        } else {
+                            String p = field(rec.getPartialResult(), "partial");
+                            if (!p.isEmpty() && !p.equals(lastPartial)) {
+                                lastPartial = p;
+                                final String pp = p;
+                                handler.post(() -> heard.setText("«" + pp + "»"));
+                            }
+                        }
+                        if (now > deadline) break;
+                        if (!lastPartial.isEmpty() && lastVoice > 0 && now - lastVoice > 1500) break;
+                    }
+                } finally {
+                    try { ar.stop(); } catch (Exception ignored) { }
+                    ar.release();
+                }
             }
-            speech = null;
+            if (!recording) return;
+            String t = field(rec.getFinalResult(), "text");
+            if (!t.isEmpty()) {
+                final String fin = t;
+                handler.post(() -> finishWith(fin));
+            } else if (!gotAudio) {
+                handler.post(() -> show("Микрофон пульта не передаёт звук. Попробуйте держать кнопку микрофона нажатой, пока говорите.", true));
+            } else {
+                handler.post(() -> show("Не расслышала. Нажмите микрофон и повторите.", true));
+            }
+        } catch (Exception e) {
+            final String m = e.getMessage();
+            handler.post(() -> show("Ошибка микрофона: " + m, true));
+        } finally {
+            if (rec != null) rec.close();
+            android.util.Log.i("DockVoice", "loop end source=" + usedSource);
         }
+    }
+
+    private void stopSpeech() {
+        recording = false;
     }
 
     private static String field(String json, String key) {
@@ -297,38 +379,6 @@ public class VoiceActivity extends Activity implements RecognitionListener {
         } catch (Exception e) {
             return "";
         }
-    }
-
-    @Override
-    public void onPartialResult(String hypothesis) {
-        String p = field(hypothesis, "partial");
-        if (!p.isEmpty()) {
-            heard.setText("«" + p + "»");
-            orb.kick();
-        }
-    }
-
-    @Override
-    public void onResult(String hypothesis) {
-        String t = field(hypothesis, "text");
-        if (!t.isEmpty()) finishWith(t);
-    }
-
-    @Override
-    public void onFinalResult(String hypothesis) {
-        String t = field(hypothesis, "text");
-        if (!t.isEmpty()) finishWith(t);
-        else if (!handled) show("Не расслышала. Нажмите микрофон или OK и повторите.", true);
-    }
-
-    @Override
-    public void onError(Exception e) {
-        show("Ошибка микрофона: " + e.getMessage(), true);
-    }
-
-    @Override
-    public void onTimeout() {
-        if (!handled) show("Не расслышала. Нажмите микрофон или OK и повторите.", true);
     }
 
     private void finishWith(String text) {
