@@ -16,9 +16,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -28,19 +25,40 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.util.ArrayList;
-import java.util.Locale;
+import org.json.JSONObject;
+import org.vosk.Model;
+import org.vosk.Recognizer;
+import org.vosk.android.RecognitionListener;
+import org.vosk.android.SpeechService;
 
-/** Siri-like voice screen: a glowing orb that reacts to your voice, what it heard, and the answer. */
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+/**
+ * Siri-like voice screen. Speech is recognised on the TV itself with Vosk (no Google services
+ * needed, works offline); the Russian model (~45 MB) is downloaded once on first use.
+ */
 public class VoiceActivity extends Activity implements RecognitionListener {
 
+    private static final String MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip";
+    private static Model model;
+    private static boolean loading = false;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private SpeechRecognizer sr;
+    private SpeechService speech;
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private TextView heard, answer, hint;
     private OrbView orb;
     private Assistant assistant;
+    private boolean handled = false;
     private final Runnable close = this::finish;
 
     @Override
@@ -80,13 +98,13 @@ public class VoiceActivity extends Activity implements RecognitionListener {
     private View buildUi() {
         FrameLayout root = new FrameLayout(this);
         GradientDrawable shade = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x00000000, 0x99000000, 0xE6000000});
+                new int[]{0x55000000, 0xCC05070C, 0xF205070C});
         root.setBackground(shade);
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.setPadding(dp(120), 0, dp(120), dp(36));
+        col.setPadding(dp(120), 0, dp(120), dp(40));
 
         answer = new TextView(this);
         answer.setTextColor(Color.WHITE);
@@ -94,7 +112,6 @@ public class VoiceActivity extends Activity implements RecognitionListener {
         answer.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
         answer.setGravity(Gravity.CENTER);
         answer.setLineSpacing(0, 1.1f);
-        answer.setShadowLayer(dp(8), 0, dp(1), 0x99000000);
         col.addView(answer, new LinearLayout.LayoutParams(-1, -2));
 
         heard = new TextView(this);
@@ -105,47 +122,197 @@ public class VoiceActivity extends Activity implements RecognitionListener {
         col.addView(heard, new LinearLayout.LayoutParams(-1, -2));
 
         orb = new OrbView(this);
-        col.addView(orb, new LinearLayout.LayoutParams(dp(150), dp(150)));
+        col.addView(orb, new LinearLayout.LayoutParams(dp(170), dp(170)));
 
         hint = new TextView(this);
         hint.setTextColor(0x80FFFFFF);
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         hint.setGravity(Gravity.CENTER);
         hint.setText("«включи камин» · «режим ночь» · «открой Кинопоиск» · «погода завтра» · «найди на ютубе…»");
-        hint.setPadding(0, dp(10), 0, 0);
+        hint.setPadding(0, dp(12), 0, 0);
         col.addView(hint, new LinearLayout.LayoutParams(-1, -2));
 
         root.addView(col, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         return root;
     }
 
+    // ------------------------------------------------------------- model
+
+    private File modelDir() {
+        return new File(getFilesDir(), "vosk-ru");
+    }
+
+    private void ensureModel(Runnable then) {
+        if (model != null) {
+            then.run();
+            return;
+        }
+        if (loading) return;
+        loading = true;
+        orb.setMode(3);
+        new Thread(() -> {
+            try {
+                File dir = modelDir();
+                if (!new File(dir, ".ready").exists()) {
+                    post("Загружаю модель распознавания речи (один раз, ~45 МБ)…");
+                    downloadModel(dir);
+                }
+                post("Готовлю распознавание…");
+                model = new Model(dir.getAbsolutePath());
+                handler.post(() -> {
+                    loading = false;
+                    then.run();
+                });
+            } catch (Exception e) {
+                handler.post(() -> {
+                    loading = false;
+                    show("Не удалось загрузить модель речи: " + e.getMessage(), true);
+                });
+            }
+        }).start();
+    }
+
+    private void post(String s) {
+        handler.post(() -> heard.setText(s));
+    }
+
+    private void downloadModel(File dir) throws Exception {
+        File zip = new File(getCacheDir(), "vosk-ru.zip");
+        HttpURLConnection c = (HttpURLConnection) new URL(MODEL_URL).openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(30000);
+        long total = c.getContentLengthLong();
+        try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(zip)) {
+            byte[] buf = new byte[128 * 1024];
+            long got = 0, last = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                got += n;
+                long now = SystemClock.uptimeMillis();
+                if (total > 0 && now - last > 700) {
+                    last = now;
+                    post("Загружаю модель речи: " + (got * 100 / total) + "%");
+                }
+            }
+        }
+        post("Распаковываю модель…");
+        deleteRec(dir);
+        dir.mkdirs();
+        try (ZipInputStream zin = new ZipInputStream(new java.io.FileInputStream(zip))) {
+            ZipEntry e;
+            byte[] buf = new byte[64 * 1024];
+            while ((e = zin.getNextEntry()) != null) {
+                String name = e.getName();
+                int slash = name.indexOf('/');
+                if (slash < 0) continue;
+                String rel = name.substring(slash + 1);
+                if (rel.isEmpty()) continue;
+                File f = new File(dir, rel);
+                if (e.isDirectory()) {
+                    f.mkdirs();
+                    continue;
+                }
+                f.getParentFile().mkdirs();
+                try (OutputStream o = new FileOutputStream(f)) {
+                    int n;
+                    while ((n = zin.read(buf)) > 0) o.write(buf, 0, n);
+                }
+            }
+        }
+        zip.delete();
+        new File(dir, ".ready").createNewFile();
+    }
+
+    private static void deleteRec(File f) {
+        File[] fs = f.listFiles();
+        if (fs != null) for (File x : fs) deleteRec(x);
+        f.delete();
+    }
+
+    // ------------------------------------------------------------- listening
+
     private void listen() {
         handler.removeCallbacks(close);
         if (tts != null) tts.stop();
         answer.setText("");
-        heard.setText("Говорите…");
-        orb.setMode(1);
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            show("Распознавание речи на этом телевизоре недоступно.", true);
-            return;
-        }
-        if (sr != null) sr.destroy();
-        sr = SpeechRecognizer.createSpeechRecognizer(this);
-        sr.setRecognitionListener(this);
-        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU");
-        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
-        try {
-            sr.startListening(i);
-        } catch (Exception e) {
-            show("Микрофон занят. Попробуйте ещё раз.", true);
+        handled = false;
+        ensureModel(() -> {
+            stopSpeech();
+            try {
+                Recognizer rec = new Recognizer(model, 16000.0f);
+                speech = new SpeechService(rec, 16000.0f);
+                speech.startListening(this, 9000);
+                heard.setText("Говорите…");
+                orb.setMode(1);
+            } catch (Exception e) {
+                show("Микрофон недоступен: " + e.getMessage(), true);
+            }
+        });
+    }
+
+    private void stopSpeech() {
+        if (speech != null) {
+            try {
+                speech.stop();
+                speech.shutdown();
+            } catch (Exception ignored) {
+            }
+            speech = null;
         }
     }
 
+    private static String field(String json, String key) {
+        try {
+            return new JSONObject(json).optString(key, "").trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    @Override
+    public void onPartialResult(String hypothesis) {
+        String p = field(hypothesis, "partial");
+        if (!p.isEmpty()) {
+            heard.setText("«" + p + "»");
+            orb.kick();
+        }
+    }
+
+    @Override
+    public void onResult(String hypothesis) {
+        String t = field(hypothesis, "text");
+        if (!t.isEmpty()) finishWith(t);
+    }
+
+    @Override
+    public void onFinalResult(String hypothesis) {
+        String t = field(hypothesis, "text");
+        if (!t.isEmpty()) finishWith(t);
+        else if (!handled) show("Не расслышала. Нажмите микрофон или OK и повторите.", true);
+    }
+
+    @Override
+    public void onError(Exception e) {
+        show("Ошибка микрофона: " + e.getMessage(), true);
+    }
+
+    @Override
+    public void onTimeout() {
+        if (!handled) show("Не расслышала. Нажмите микрофон или OK и повторите.", true);
+    }
+
+    private void finishWith(String text) {
+        if (handled) return;
+        handled = true;
+        stopSpeech();
+        heard.setText("«" + text + "»");
+        orb.setMode(3);
+        assistant.handle(text, reply -> show(reply, true));
+    }
+
     private void show(String text, boolean closeSoon) {
+        stopSpeech();
         orb.setMode(2);
         answer.setAlpha(0f);
         answer.setText(text);
@@ -171,79 +338,27 @@ public class VoiceActivity extends Activity implements RecognitionListener {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
-        if (sr != null) sr.destroy();
+        stopSpeech();
         if (tts != null) tts.shutdown();
         super.onDestroy();
     }
 
-    // ------------------------------------------------------------- RecognitionListener
-
-    @Override public void onReadyForSpeech(Bundle params) { heard.setText("Слушаю…"); }
-    @Override public void onBeginningOfSpeech() { }
-    @Override public void onRmsChanged(float rmsdB) { orb.setLevel(rmsdB); }
-    @Override public void onBufferReceived(byte[] buffer) { }
-    @Override public void onEndOfSpeech() { orb.setMode(3); }
-    @Override public void onEvent(int eventType, Bundle params) { }
-
-    @Override
-    public void onPartialResults(Bundle partial) {
-        ArrayList<String> r = partial.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (r != null && !r.isEmpty() && !r.get(0).isEmpty()) heard.setText("«" + r.get(0) + "»");
-    }
-
-    @Override
-    public void onResults(Bundle results) {
-        ArrayList<String> r = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (r == null || r.isEmpty()) {
-            show("Не расслышала. Нажмите OK или микрофон и повторите.", true);
-            return;
-        }
-        String text = r.get(0);
-        heard.setText("«" + text + "»");
-        orb.setMode(3);
-        assistant.handle(text, reply -> show(reply, true));
-    }
-
-    @Override
-    public void onError(int error) {
-        String msg;
-        switch (error) {
-            case SpeechRecognizer.ERROR_NO_MATCH:
-            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
-                msg = "Не расслышала. Нажмите OK или микрофон и повторите.";
-                break;
-            case SpeechRecognizer.ERROR_NETWORK:
-            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
-                msg = "Нет связи с сервером распознавания.";
-                break;
-            case SpeechRecognizer.ERROR_AUDIO:
-                msg = "Микрофон пульта недоступен.";
-                break;
-            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
-                msg = "Нет доступа к микрофону.";
-                break;
-            default:
-                msg = "Не получилось распознать (код " + error + ").";
-        }
-        show(msg, true);
-    }
-
     // ------------------------------------------------------------- the orb
 
-    /** Three soft colour blobs orbiting each other; they swell with the voice. */
+    /** Soft colour blobs orbiting each other; they swell while you speak. */
     static class OrbView extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float level = 0, shown = 0;
         private int mode = 1; // 1 listening, 2 answering, 3 thinking
         private final long t0 = SystemClock.uptimeMillis();
-        private static final int[] COLORS = {0xFF0A84FF, 0xFFBF5AF2, 0xFFFF375F, 0xFF64D2FF};
+        private static final int[] COLORS = {0xFF0A84FF, 0xFFBF5AF2, 0xFFFF375F, 0xFF30D5C8};
 
         OrbView(Context c) {
             super(c);
         }
 
-        void setLevel(float db) {
-            level = Math.max(0f, Math.min(1f, (db + 2f) / 12f));
+        void kick() {
+            level = 1f;
         }
 
         void setMode(int m) {
@@ -255,21 +370,23 @@ public class VoiceActivity extends Activity implements RecognitionListener {
         protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), cx = w / 2, cy = h / 2;
             long t = SystemClock.uptimeMillis() - t0;
-            shown += (level - shown) * 0.25f;
-            float base = Math.min(w, h) * (mode == 3 ? 0.26f : 0.3f);
-            float speed = mode == 3 ? 0.006f : 0.0025f;
+            level *= 0.94f;
+            shown += (level - shown) * 0.2f;
+            float breathe = mode == 1 ? 0.12f * (float) Math.sin(t * 0.004) : 0f;
+            float base = Math.min(w, h) * (mode == 3 ? 0.24f : 0.28f) * (1f + breathe + 0.3f * shown);
+            float speed = mode == 3 ? 0.007f : 0.0028f;
             for (int i = 0; i < COLORS.length; i++) {
-                double a = t * speed * (1 + i * 0.35) + i * Math.PI / 2;
-                float r = base * (0.75f + 0.35f * shown + 0.08f * (float) Math.sin(t * 0.004 + i));
-                float ox = (float) Math.cos(a) * base * 0.28f, oy = (float) Math.sin(a) * base * 0.28f;
+                double a = t * speed * (1 + i * 0.4) + i * Math.PI / 2;
+                float r = base * (0.85f + 0.1f * (float) Math.sin(t * 0.005 + i));
+                float ox = (float) Math.cos(a) * base * 0.35f, oy = (float) Math.sin(a) * base * 0.35f;
                 int col = COLORS[i];
-                p.setShader(new RadialGradient(cx + ox, cy + oy, r * 1.25f,
-                        new int[]{col, (col & 0x00FFFFFF) | 0x66000000, col & 0x00FFFFFF},
-                        new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-                c.drawCircle(cx + ox, cy + oy, r * 1.25f, p);
+                p.setShader(new RadialGradient(cx + ox, cy + oy, r,
+                        new int[]{col, (col & 0x00FFFFFF) | 0x99000000, col & 0x00FFFFFF},
+                        new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+                c.drawCircle(cx + ox, cy + oy, r, p);
             }
-            p.setShader(new RadialGradient(cx, cy, base * 0.6f, 0xCCFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
-            c.drawCircle(cx, cy, base * 0.6f, p);
+            p.setShader(new RadialGradient(cx, cy, base * 0.35f, 0x99FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+            c.drawCircle(cx, cy, base * 0.35f, p);
             p.setShader(null);
             postInvalidateOnAnimation();
         }
