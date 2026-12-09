@@ -20,7 +20,6 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.Shader;
-import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -38,7 +37,8 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.Surface;
-import android.view.TextureView;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
@@ -49,6 +49,7 @@ import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -88,17 +89,17 @@ public class MainActivity extends Activity {
     private static final String CITY = "Видное";
 
     private static final long IDLE_TO_PICTURE_MS = 5 * 60 * 1000L;
+    private static final long IDLE_TO_HIDE_DOCK_MS = 8 * 1000L;
 
     private static final String PREFS = "dock";
-    private static final String KEY_DOCK = "apps";
+    private static final String KEY_DOCK = "apps_v2";
     private static final String KEY_VIDEO = "video";
     private static final String KEY_SOUND = "picture_sound";
     private static final String KEY_AUTO = "picture_auto";
 
     private static final String[] DEFAULT_DOCK = {
             "com.google.android.youtube.tv", "ru.kinopoisk.tv", "ru.ivi.client", "ru.rutube.app",
-            "com.vk.tv", "ru.mts.mtstv", "ru.rt.atv.ultimate", "com.falcofemoralis.hdrezkaapp",
-            "mobi.zona", "org.videolan.vlc", "org.mozilla.tv.firefox",
+            "com.vk.tv", "com.falcofemoralis.hdrezkaapp", "mobi.zona",
     };
     private static final String[] HIDDEN = {
             "com.cybercat.acbridge", "org.liskovsoft.leankeykeyboard.pro",
@@ -107,25 +108,26 @@ public class MainActivity extends Activity {
 
     /** Built-in catalogue of free looping videos (Pexels licence). {title, emoji, file, url} */
     private static final String[][] CATALOG = {
-            {"Камин", "🔥", "fireplace.mp4",
-                    "https://videos.pexels.com/video-files/27832949/12237997_1920_1080_24fps.mp4"},
-            {"Аквариум", "🐠", "aquarium.mp4",
-                    "https://videos.pexels.com/video-files/11342036/11342036-hd_1920_1080_30fps.mp4"},
-            {"Северное сияние", "🌌", "aurora.mp4",
-                    "https://videos.pexels.com/video-files/5700940/5700940-hd_1920_1080_25fps.mp4"},
-            {"Ночной город", "🌃", "city_night.mp4",
-                    "https://videos.pexels.com/video-files/8951964/8951964-hd_1920_1080_24fps.mp4"},
-            {"Горы в тумане", "⛰️", "misty_mountains.mp4",
-                    "https://videos.pexels.com/video-files/12858363/12858363-hd_1920_1080_30fps.mp4"},
-            {"Океан", "🌊", "ocean.mp4",
-                    "https://videos.pexels.com/video-files/34693119/14704850_1920_1080_30fps.mp4"},
-            {"Дождь за окном", "🌧️", "rain_window.mp4",
-                    "https://videos.pexels.com/video-files/5366344/5366344-hd_1920_1080_30fps.mp4"},
-            {"Зимний лес", "❄️", "snowy_forest.mp4",
-                    "https://videos.pexels.com/video-files/6647520/6647520-hd_1920_1080_30fps.mp4"},
+            {"Камин", "🔥", "fireplace_4k.mp4",
+                    "https://videos.pexels.com/video-files/11751758/11751758-uhd_3840_2160_25fps.mp4"},
+            {"Аквариум", "🐠", "aquarium_4k.mp4",
+                    "https://videos.pexels.com/video-files/11342036/11342036-uhd_3840_2160_30fps.mp4"},
+            {"Северное сияние", "🌌", "aurora_4k.mp4",
+                    "https://videos.pexels.com/video-files/5700940/5700940-uhd_3840_2160_25fps.mp4"},
+            {"Ночной город", "🌃", "city_night_4k.mp4",
+                    "https://videos.pexels.com/video-files/8951964/8951964-uhd_3840_2160_24fps.mp4"},
+            {"Горы в тумане", "⛰️", "misty_mountains_4k.mp4",
+                    "https://videos.pexels.com/video-files/12858363/12858363-uhd_3840_2160_30fps.mp4"},
+            {"Океан", "🌊", "ocean_4k.mp4",
+                    "https://videos.pexels.com/video-files/31013707/13255050_3840_2160_25fps.mp4"},
+            {"Дождь за окном", "🌧️", "rain_window_4k.mp4",
+                    "https://videos.pexels.com/video-files/36408448/15438817_3840_2160_30fps.mp4"},
+            {"Зимний лес", "❄️", "snowy_forest_4k.mp4",
+                    "https://videos.pexels.com/video-files/6647520/6647520-uhd_3840_2160_30fps.mp4"},
     };
 
     private static final Locale RU = new Locale("ru");
+    private static final int R_LABEL = 0x7f0f0001;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String, App> apps = new LinkedHashMap<>();
@@ -134,12 +136,16 @@ public class MainActivity extends Activity {
 
     private FrameLayout root;
     private MountainView mountains;
-    private TextureView videoView;
+    private SurfaceView videoView;
     private MediaPlayer player;
     private Surface videoSurface;
     private LinearLayout bar, dockRow;
     private TextView clock, weatherLine;
-    private FrameLayout allAppsLayer, wallLayer;
+    private FrameLayout allAppsLayer, wallLayer, editLayer;
+    private ListView editList;
+    private TextView tooltip;
+    private boolean dockHidden = false;
+    private boolean swallowUp = false;
     private GridView grid, wallGrid;
     private TextView pictureHint;
     private long weatherLoadedAt = 0;
@@ -155,7 +161,7 @@ public class MainActivity extends Activity {
 
     /** One tile in the live-wallpaper gallery. */
     static class Wall {
-        int kind; // 0 = mountains, 1 = video file, 2 = catalogue item to download, 3 = toggle sound, 4 = toggle auto
+        int kind; // 0 mountains, 1 video file, 2 catalogue download, 3 sound, 4 auto, 5 start picture
         String title;
         String emoji;
         File file;
@@ -166,6 +172,10 @@ public class MainActivity extends Activity {
 
     private final Runnable idleRunnable = () -> {
         if (resumed && !pictureMode && !overlayOpen() && prefs().getBoolean(KEY_AUTO, true)) enterPicture();
+    };
+
+    private final Runnable hideDockRunnable = () -> {
+        if (resumed && !pictureMode && !overlayOpen()) hideDock();
     };
 
     // ================================================================ lifecycle
@@ -201,6 +211,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         resumed = false;
         handler.removeCallbacks(idleRunnable);
+        handler.removeCallbacks(hideDockRunnable);
         stopVideo();
         mountains.setRunning(false);
         if (pictureMode) exitPicture(false);
@@ -213,11 +224,14 @@ public class MainActivity extends Activity {
         if (pictureMode) exitPicture(true);
         closeAllApps();
         closeWalls();
+        closeEditor();
+        showDock();
     }
 
     @Override
     public void onBackPressed() {
-        if (wallLayer.getVisibility() == View.VISIBLE) closeWalls();
+        if (editLayer.getVisibility() == View.VISIBLE) closeEditor();
+        else if (wallLayer.getVisibility() == View.VISIBLE) closeWalls();
         else if (allAppsLayer.getVisibility() == View.VISIBLE) closeAllApps();
     }
 
@@ -226,6 +240,15 @@ public class MainActivity extends Activity {
         resetIdle();
         if (pictureMode) {
             if (event.getAction() == KeyEvent.ACTION_UP) exitPicture(true);
+            return true;
+        }
+        if (dockHidden && !overlayOpen() && event.getAction() == KeyEvent.ACTION_DOWN) {
+            showDock();
+            swallowUp = true;
+            return true;
+        }
+        if (swallowUp && event.getAction() == KeyEvent.ACTION_UP) {
+            swallowUp = false;
             return true;
         }
         return super.dispatchKeyEvent(event);
@@ -240,11 +263,32 @@ public class MainActivity extends Activity {
 
     private void resetIdle() {
         handler.removeCallbacks(idleRunnable);
-        if (resumed) handler.postDelayed(idleRunnable, IDLE_TO_PICTURE_MS);
+        handler.removeCallbacks(hideDockRunnable);
+        if (resumed) {
+            handler.postDelayed(idleRunnable, IDLE_TO_PICTURE_MS);
+            handler.postDelayed(hideDockRunnable, IDLE_TO_HIDE_DOCK_MS);
+        }
     }
 
     private boolean overlayOpen() {
-        return allAppsLayer.getVisibility() == View.VISIBLE || wallLayer.getVisibility() == View.VISIBLE;
+        return allAppsLayer.getVisibility() == View.VISIBLE || wallLayer.getVisibility() == View.VISIBLE
+                || editLayer.getVisibility() == View.VISIBLE;
+    }
+
+    /** Dock slides down out of sight when the remote is left alone. */
+    private void hideDock() {
+        if (dockHidden) return;
+        dockHidden = true;
+        dockRow.animate().translationY(dockRow.getHeight() + dp(16)).setDuration(450)
+                .setInterpolator(new DecelerateInterpolator()).start();
+        tooltip.animate().alpha(0f).setDuration(200).start();
+    }
+
+    private void showDock() {
+        if (!dockHidden) return;
+        dockHidden = false;
+        dockRow.animate().translationY(0).setDuration(380).setInterpolator(new OvershootInterpolator(1.0f))
+                .withEndAction(this::magnify).start();
     }
 
     // ================================================================ UI
@@ -275,38 +319,31 @@ public class MainActivity extends Activity {
     private View buildUi() {
         root = new FrameLayout(this);
         root.setClipChildren(false);
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackgroundColor(Color.TRANSPARENT);
 
-        mountains = new MountainView(this);
-        root.addView(mountains, new FrameLayout.LayoutParams(-1, -1));
-
-        videoView = new TextureView(this);
-        videoView.setAlpha(0f);
-        videoView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+        // Video wallpaper: SurfaceView (hardware overlay) so 4K plays smoothly.
+        videoView = new SurfaceView(this);
+        videoView.getHolder().addCallback(new SurfaceHolder.Callback() {
             @Override
-            public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) {
-                videoSurface = new Surface(st);
+            public void surfaceCreated(SurfaceHolder holder) {
+                videoSurface = holder.getSurface();
                 startVideo();
             }
 
             @Override
-            public void onSurfaceTextureSizeChanged(SurfaceTexture st, int w, int h) {
-                fitVideo();
+            public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
             }
 
             @Override
-            public boolean onSurfaceTextureDestroyed(SurfaceTexture st) {
+            public void surfaceDestroyed(SurfaceHolder holder) {
                 stopVideo();
-                if (videoSurface != null) videoSurface.release();
                 videoSurface = null;
-                return true;
-            }
-
-            @Override
-            public void onSurfaceTextureUpdated(SurfaceTexture st) {
             }
         });
-        root.addView(videoView, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(videoView, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+
+        mountains = new MountainView(this);
+        root.addView(mountains, new FrameLayout.LayoutParams(-1, -1));
 
         // Menu bar
         bar = new LinearLayout(this);
@@ -345,6 +382,19 @@ public class MainActivity extends Activity {
         dockRow.setBackground(glass);
         root.addView(dockRow, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
 
+        // One floating name tooltip above the focused dock icon (macOS style)
+        tooltip = new TextView(this);
+        tooltip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tooltip.setTextColor(0xFF1C1C1E);
+        tooltip.setSingleLine(true);
+        tooltip.setPadding(dp(12), dp(4), dp(12), dp(4));
+        GradientDrawable tipBg = new GradientDrawable();
+        tipBg.setColor(0xEDF2F2F2);
+        tipBg.setCornerRadius(dp(7));
+        tooltip.setBackground(tipBg);
+        tooltip.setAlpha(0f);
+        root.addView(tooltip, new FrameLayout.LayoutParams(-2, -2));
+
         pictureHint = text(16, 0xCCFFFFFF, "sans-serif-light");
         pictureHint.setText("Нажмите любую кнопку, чтобы вернуться");
         pictureHint.setAlpha(0f);
@@ -367,6 +417,41 @@ public class MainActivity extends Activity {
         wallGrid = overlayGrid(wallLayer, 4);
         wallGrid.setOnItemClickListener((p, v, pos, id) -> onWallClick((Wall) p.getItemAtPosition(pos)));
         root.addView(wallLayer, new FrameLayout.LayoutParams(-1, -1));
+
+        // Dock editor
+        editLayer = overlay("Настроить док");
+        LinearLayout ecol = (LinearLayout) editLayer.findViewWithTag("col");
+        TextView hint = text(16, 0xB3FFFFFF, "sans-serif");
+        hint.setText("OK — добавить или убрать   ·   ◀ ▶ — сдвинуть в доке   ·   Назад — готово");
+        hint.setGravity(Gravity.CENTER_HORIZONTAL);
+        hint.setPadding(0, 0, 0, dp(18));
+        ecol.addView(hint, new LinearLayout.LayoutParams(-1, -2));
+        editList = new ListView(this);
+        editList.setDivider(null);
+        editList.setDividerHeight(dp(4));
+        GradientDrawable sel = new GradientDrawable();
+        sel.setColor(0x33FFFFFF);
+        sel.setCornerRadius(dp(12));
+        editList.setSelector(sel);
+        editList.setOnItemClickListener((p, v, pos, id) -> toggleInDock((App) p.getItemAtPosition(pos), pos));
+        editList.setOnKeyListener((v, keyCode, e) -> {
+            if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            int pos = editList.getSelectedItemPosition();
+            if (pos < 0 || pos >= dock.size()) return true;
+            int to = keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? pos - 1 : pos + 1;
+            if (to < 0 || to >= dock.size()) return true;
+            Collections.swap(dock, pos, to);
+            saveDock();
+            renderDock();
+            refreshEditor(to);
+            return true;
+        });
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(dp(760), -1);
+        elp.gravity = Gravity.CENTER_HORIZONTAL;
+        elp.bottomMargin = dp(30);
+        ecol.addView(editList, elp);
+        root.addView(editLayer, new FrameLayout.LayoutParams(-1, -1));
 
         return root;
     }
@@ -434,12 +519,12 @@ public class MainActivity extends Activity {
         v.setClipToOutline(true);
     }
 
+    /** Compact dock: never wider than about 60% of the screen. */
     private int iconSize() {
-        int n = dock.size() + 4;
+        int n = dock.size() + 3;
         int screen = getResources().getDisplayMetrics().widthPixels;
-        int avail = screen - dp(200);
-        int per = avail / Math.max(n, 1) - dp(12);
-        return Math.max(dp(40), Math.min(dp(64), per));
+        int per = (int) (screen * 0.6f) / Math.max(n, 1) - dp(12);
+        return Math.max(dp(34), Math.min(dp(54), per));
     }
 
     private View dockItem(String label, Drawable icon, String glyph, int tileColor, int size) {
@@ -451,23 +536,7 @@ public class MainActivity extends Activity {
         item.setFocusable(true);
         item.setFocusableInTouchMode(true);
 
-        TextView name = new TextView(this);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        name.setTextColor(0xFF1C1C1E);
-        name.setText(label);
-        name.setSingleLine(true);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        name.setMaxWidth(dp(200));
-        name.setPadding(dp(10), dp(3), dp(10), dp(3));
-        GradientDrawable pill = new GradientDrawable();
-        pill.setColor(0xE6F2F2F2);
-        pill.setCornerRadius(dp(6));
-        name.setBackground(pill);
-        name.setAlpha(0f);
-        name.setTag("label");
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, -2);
-        nlp.bottomMargin = dp(10);
-        item.addView(name, nlp);
+        item.setTag(R_LABEL, label);
 
         View tileView;
         if (icon != null) {
@@ -531,11 +600,26 @@ public class MainActivity extends Activity {
             c.setPivotY(c.getHeight());
             c.animate().scaleX(s).scaleY(s).translationY(ty).setDuration(220)
                     .setInterpolator(new OvershootInterpolator(1.4f)).start();
-            View label = c.findViewWithTag("label");
-            if (label != null) label.animate().alpha(d == 0 ? 1f : 0f).setDuration(140).start();
             View dot = c.findViewWithTag("dot");
             if (dot != null) dot.animate().alpha(d == 0 ? 1f : 0f).setDuration(140).start();
         }
+        placeTooltip(focused);
+    }
+
+    /** Positions the single name tooltip above the focused, magnified icon. */
+    private void placeTooltip(int focused) {
+        if (focused < 0 || dockHidden || overlayOpen() || pictureMode) {
+            tooltip.animate().alpha(0f).setDuration(120).start();
+            return;
+        }
+        View c = dockRow.getChildAt(focused);
+        Object label = c.getTag(R_LABEL);
+        tooltip.setText(label == null ? "" : label.toString());
+        tooltip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        float cx = dockRow.getLeft() + c.getLeft() + c.getWidth() / 2f;
+        float top = dockRow.getTop() + c.getTop() + c.getHeight() - c.getHeight() * 1.55f - dp(12);
+        tooltip.setX(cx - tooltip.getMeasuredWidth() / 2f);
+        tooltip.animate().alpha(1f).y(top - tooltip.getMeasuredHeight() - dp(8)).setDuration(160).start();
     }
 
     private void animateTile(View v, boolean on) {
@@ -591,9 +675,8 @@ public class MainActivity extends Activity {
         dockRow.addView(sep);
 
         addSystemItem("Живые обои", "🎞️", 0xFF7A4FD8, size, this::openWalls);
-        addSystemItem("Картина", "🖼️", 0xFFD8873A, size, this::enterPicture);
         addSystemItem("Все приложения", "▦", 0xFF3A7BFF, size, this::openAllApps);
-        addSystemItem("Настройки", "⚙", 0xFF8E8E93, size, this::openSettings);
+        addSystemItem("Настройки", "⚙", 0xFF8E8E93, size, this::settingsMenu);
 
         if (focusedIndex >= 0) {
             int i = Math.min(focusedIndex, dockRow.getChildCount() - 1);
@@ -642,7 +725,7 @@ public class MainActivity extends Activity {
 
     // ================================================================ overlays
 
-    private void showOverlay(FrameLayout layer, GridView g) {
+    private void showOverlay(FrameLayout layer, android.widget.AbsListView g) {
         layer.setVisibility(View.VISIBLE);
         layer.setAlpha(0f);
         layer.animate().alpha(1f).setDuration(220).start();
@@ -650,17 +733,20 @@ public class MainActivity extends Activity {
         g.setScaleY(1.15f);
         g.animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(new DecelerateInterpolator()).start();
         dockRow.animate().alpha(0f).setDuration(200).start();
+        tooltip.animate().alpha(0f).setDuration(120).start();
+        showDock();
         g.requestFocus();
-        g.setSelection(0);
+        if (g instanceof GridView) ((GridView) g).setSelection(0);
     }
 
-    private void hideOverlay(FrameLayout layer, GridView g) {
+    private void hideOverlay(FrameLayout layer, android.widget.AbsListView g) {
         if (layer.getVisibility() != View.VISIBLE) return;
         g.animate().scaleX(1.12f).scaleY(1.12f).setDuration(200).start();
         layer.animate().alpha(0f).setDuration(200).withEndAction(() -> {
             layer.setVisibility(View.GONE);
             g.setScaleX(1f);
             g.setScaleY(1f);
+            magnify();
         }).start();
         dockRow.animate().alpha(1f).setDuration(250).start();
         focusDock();
@@ -704,6 +790,94 @@ public class MainActivity extends Activity {
         hideOverlay(allAppsLayer, grid);
     }
 
+    // ================================================================ settings & dock editor
+
+    private void settingsMenu() {
+        String[] items = {"Настройки телевизора", "Настроить док", "Живые обои и картина"};
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Настройки")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) openSettings();
+                    else if (which == 1) openEditor();
+                    else openWalls();
+                })
+                .show();
+    }
+
+    private List<App> editorItems() {
+        List<App> list = new ArrayList<>();
+        for (String p : dock) if (apps.containsKey(p)) list.add(apps.get(p));
+        for (App a : apps.values()) if (!dock.contains(a.pkg)) list.add(a);
+        // keep dock indexes aligned with list rows: drop dock entries for apps that are gone
+        List<String> alive = new ArrayList<>();
+        for (String p : dock) if (apps.containsKey(p)) alive.add(p);
+        if (alive.size() != dock.size()) {
+            dock.clear();
+            dock.addAll(alive);
+            saveDock();
+        }
+        return list;
+    }
+
+    private void openEditor() {
+        refreshEditor(0);
+        showOverlay(editLayer, editList);
+        editList.post(() -> editList.setSelection(0));
+    }
+
+    private void closeEditor() {
+        hideOverlay(editLayer, editList);
+    }
+
+    private void refreshEditor(int select) {
+        final List<App> list = editorItems();
+        editList.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return list.size(); }
+            @Override public Object getItem(int i) { return list.get(i); }
+            @Override public long getItemId(int i) { return i; }
+
+            @Override
+            public View getView(int i, View convert, ViewGroup parent) {
+                App a = list.get(i);
+                int idx = dock.indexOf(a.pkg);
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(16), dp(8), dp(16), dp(8));
+                ImageView iv = new ImageView(MainActivity.this);
+                iv.setImageDrawable(a.icon);
+                roundClip(iv, dp(10));
+                row.addView(iv, new LinearLayout.LayoutParams(dp(48), dp(48)));
+                TextView name = text(20, Color.WHITE, "sans-serif");
+                name.setText(a.label);
+                name.setPadding(dp(18), 0, 0, 0);
+                row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
+                TextView st = text(16, idx >= 0 ? 0xFF7CD992 : 0x80FFFFFF, "sans-serif-medium");
+                st.setText(idx >= 0 ? "✓ В доке  #" + (idx + 1) : "Не в доке");
+                row.addView(st);
+                return row;
+            }
+        });
+        final int s = Math.max(0, Math.min(select, list.size() - 1));
+        editList.post(() -> {
+            editList.requestFocus();
+            editList.setSelection(s);
+        });
+    }
+
+    private void toggleInDock(App a, int pos) {
+        int idx = dock.indexOf(a.pkg);
+        if (idx >= 0) {
+            dock.remove(idx);
+        } else {
+            dock.add(a.pkg);
+        }
+        saveDock();
+        renderDock();
+        int newPos = idx >= 0 ? pos : dock.size() - 1;
+        refreshEditor(newPos);
+    }
+
     // ================================================================ live wallpapers
 
     private File wallDir() {
@@ -742,6 +916,11 @@ public class MainActivity extends Activity {
 
     private List<Wall> buildWalls() {
         List<Wall> list = new ArrayList<>();
+        Wall pic = new Wall();
+        pic.kind = 5;
+        pic.title = "Включить картину";
+        pic.emoji = "🖼️";
+        list.add(pic);
         Wall m = new Wall();
         m.kind = 0;
         m.title = "Горы (без видео)";
@@ -896,6 +1075,10 @@ public class MainActivity extends Activity {
                 refreshWalls(pos);
                 resetIdle();
                 break;
+            case 5:
+                closeWalls();
+                handler.postDelayed(this::enterPicture, 250);
+                break;
         }
     }
 
@@ -955,8 +1138,8 @@ public class MainActivity extends Activity {
         stopVideo();
         String path = prefs().getString(KEY_VIDEO, "");
         if (path.isEmpty() || !new File(path).exists() || videoSurface == null || !resumed) {
-            videoView.animate().alpha(0f).setDuration(400).start();
             mountains.setRunning(resumed);
+            mountains.animate().alpha(1f).setDuration(500).start();
             return;
         }
         try {
@@ -969,11 +1152,11 @@ public class MainActivity extends Activity {
             player.setOnPreparedListener(mp -> {
                 mp.start();
                 fitVideo();
-                videoView.animate().alpha(1f).setDuration(900).withEndAction(() -> mountains.setRunning(false)).start();
+                mountains.animate().alpha(0f).setDuration(900).withEndAction(() -> mountains.setRunning(false)).start();
             });
             player.setOnErrorListener((mp, what, extra) -> {
                 stopVideo();
-                videoView.setAlpha(0f);
+                mountains.setAlpha(1f);
                 mountains.setRunning(true);
                 return true;
             });
@@ -999,17 +1182,16 @@ public class MainActivity extends Activity {
         player.setVolume(v, v);
     }
 
-    /** Centre-crop the video to fill the screen. */
+    /** Centre-crop the video to fill the screen (the SurfaceView is sized past the edges). */
     private void fitVideo() {
         if (player == null) return;
         int vw = player.getVideoWidth(), vh = player.getVideoHeight();
-        int w = videoView.getWidth(), h = videoView.getHeight();
+        int w = root.getWidth(), h = root.getHeight();
         if (vw <= 0 || vh <= 0 || w <= 0 || h <= 0) return;
         float scale = Math.max(w / (float) vw, h / (float) vh);
-        float sx = vw * scale / w, sy = vh * scale / h;
-        Matrix m = new Matrix();
-        m.setScale(sx, sy, w / 2f, h / 2f);
-        videoView.setTransform(m);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                Math.round(vw * scale), Math.round(vh * scale), Gravity.CENTER);
+        videoView.setLayoutParams(lp);
     }
 
     // ================================================================ picture mode
@@ -1021,6 +1203,7 @@ public class MainActivity extends Activity {
             closeWalls();
         }
         pictureMode = true;
+        tooltip.animate().alpha(0f).setDuration(200).start();
         bar.animate().translationY(-dp(40)).alpha(0f).setDuration(600).start();
         dockRow.animate().translationY(dp(200)).alpha(0f).setDuration(700)
                 .setInterpolator(new DecelerateInterpolator()).start();
@@ -1032,6 +1215,7 @@ public class MainActivity extends Activity {
     private void exitPicture(boolean animate) {
         if (!pictureMode) return;
         pictureMode = false;
+        dockHidden = false;
         long d = animate ? 450 : 0;
         bar.animate().translationY(0).alpha(1f).setStartDelay(0).setDuration(d).start();
         dockRow.animate().translationY(0).alpha(1f).setStartDelay(0).setDuration(d)
