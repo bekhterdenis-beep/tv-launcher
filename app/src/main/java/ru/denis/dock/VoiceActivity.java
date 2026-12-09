@@ -154,8 +154,22 @@ public class VoiceActivity extends Activity implements RecognitionListener {
             try {
                 File dir = modelDir();
                 if (!new File(dir, ".ready").exists()) {
-                    post("Загружаю модель распознавания речи (один раз, ~45 МБ)…");
-                    downloadModel(dir);
+                    post("Подготавливаю распознавание речи (только первый раз)…");
+                    boolean ok = false;
+                    try {
+                        String[] list = getAssets().list("model-ru");
+                        if (list != null && list.length > 0) {
+                            deleteRec(dir);
+                            copyAssets("model-ru", dir);
+                            new File(dir, ".ready").createNewFile();
+                            ok = true;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    if (!ok) {
+                        post("Загружаю модель распознавания речи (один раз, ~45 МБ)…");
+                        downloadModel(dir);
+                    }
                 }
                 post("Готовлю распознавание…");
                 model = new Model(dir.getAbsolutePath());
@@ -222,6 +236,21 @@ public class VoiceActivity extends Activity implements RecognitionListener {
         }
         zip.delete();
         new File(dir, ".ready").createNewFile();
+    }
+
+    private void copyAssets(String path, File out) throws Exception {
+        String[] kids = getAssets().list(path);
+        if (kids == null || kids.length == 0) {
+            out.getParentFile().mkdirs();
+            try (InputStream in = getAssets().open(path); OutputStream o = new FileOutputStream(out)) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+            }
+            return;
+        }
+        out.mkdirs();
+        for (String k : kids) copyAssets(path + "/" + k, new File(out, k));
     }
 
     private static void deleteRec(File f) {
