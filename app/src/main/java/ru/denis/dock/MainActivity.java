@@ -96,10 +96,11 @@ public class MainActivity extends Activity {
     private static final String KEY_VIDEO = "video";
     private static final String KEY_SOUND = "picture_sound";
     private static final String KEY_AUTO = "picture_auto";
+    static final String NIGHT = "dock:night";
 
     private static final String[] DEFAULT_DOCK = {
             "com.google.android.youtube.tv", "ru.kinopoisk.tv", "ru.ivi.client", "ru.rutube.app",
-            "com.vk.tv", "com.falcofemoralis.hdrezkaapp", "mobi.zona",
+            "com.vk.tv", "com.falcofemoralis.hdrezkaapp", NIGHT,
     };
     private static final String[] HIDDEN = {
             "com.cybercat.acbridge", "org.liskovsoft.leankeykeyboard.pro",
@@ -1513,6 +1514,11 @@ public class MainActivity extends Activity {
         List<App> sorted = new ArrayList<>(found.values());
         Collections.sort(sorted, (x, y) -> x.label.compareToIgnoreCase(y.label));
         apps.clear();
+        App night = new App();
+        night.pkg = NIGHT;
+        night.label = "Ночь";
+        night.icon = IconFactory.night(this);
+        apps.put(NIGHT, night);
         for (App a : sorted) apps.put(a.pkg, a);
     }
 
@@ -1534,6 +1540,13 @@ public class MainActivity extends Activity {
         } else if (!saved.isEmpty()) {
             for (String p : saved.split(",")) if (!p.isEmpty()) dock.add(p);
         }
+        if (!prefs().getBoolean("night_added", false)) {
+            int z = dock.indexOf("mobi.zona");
+            if (z >= 0) dock.set(z, NIGHT);
+            else if (!dock.contains(NIGHT)) dock.add(NIGHT);
+            prefs().edit().putBoolean("night_added", true).apply();
+            saveDock();
+        }
     }
 
     private void saveDock() {
@@ -1541,6 +1554,11 @@ public class MainActivity extends Activity {
     }
 
     private void launch(String pkg, View from) {
+        if (NIGHT.equals(pkg)) {
+            bounce(from);
+            handler.postDelayed(() -> startActivity(new Intent(this, NightActivity.class)), 250);
+            return;
+        }
         PackageManager pm = getPackageManager();
         Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
         if (i == null) i = pm.getLaunchIntentForPackage(pkg);
