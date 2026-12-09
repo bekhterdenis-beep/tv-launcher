@@ -57,7 +57,7 @@ final class Assistant {
         APP_ALIASES.put("мтс", "ru.mts.mtstv");
         APP_ALIASES.put("винк", "ru.rt.atv.ultimate");
         APP_ALIASES.put("wink", "ru.rt.atv.ultimate");
-        APP_ALIASES.put("телеграм", "org.telegram.messenger");
+        APP_ALIASES.put("телеграм", "org.telegram.messenger.web");
         APP_ALIASES.put("браузер", "org.mozilla.tv.firefox");
         APP_ALIASES.put("файрфокс", "org.mozilla.tv.firefox");
         APP_ALIASES.put("фаерфокс", "org.mozilla.tv.firefox");
