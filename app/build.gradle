@@ -10,14 +10,23 @@ android {
         applicationId 'ru.denis.dock'
         minSdk 26
         targetSdk 30
-        versionCode 1
-        versionName '1.0'
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger())
+        versionName('1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0'))
+    }
+
+    signingConfigs {
+        release {
+            storeFile file('release.jks')
+            storePassword 'docktv2026'
+            keyAlias 'dock'
+            keyPassword 'docktv2026'
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            signingConfig file('release.jks').exists() ? signingConfigs.release : signingConfigs.debug
         }
     }
 
