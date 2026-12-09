@@ -26,6 +26,14 @@ jobs:
       - name: Signing key
         run: base64 -d signing.b64 > app/release.jks
 
+      - name: Bundle Russian speech model
+        run: |
+          curl -sSL --retry 3 -o model.zip https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip
+          unzip -q model.zip
+          mkdir -p app/src/main/assets
+          mv vosk-model-small-ru-0.22 app/src/main/assets/model-ru
+          du -sh app/src/main/assets/model-ru
+
       - name: Build
         run: gradle --no-daemon assembleRelease
 
