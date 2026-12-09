@@ -23,16 +23,19 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Signing key
+        run: base64 -d signing.b64 > app/release.jks
+
       - name: Build
         run: gradle --no-daemon assembleRelease
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk DockTV.apk
+        run: cp app/build/outputs/apk/release/app-release.apk DockTV-${{ github.run_number }}.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: DockTV build ${{ github.run_number }}
-          files: DockTV.apk
+          files: DockTV-${{ github.run_number }}.apk
           make_latest: true
