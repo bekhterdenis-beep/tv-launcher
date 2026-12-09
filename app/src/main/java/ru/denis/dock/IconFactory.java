@@ -161,4 +161,25 @@ final class IconFactory {
         c.drawCircle(cx, cy, S * 0.1f, hub);
         return new BitmapDrawable(ctx.getResources(), b);
     }
+
+    /** Night mode: a crescent moon and stars on a deep navy sky. */
+    static Drawable night(Context ctx) {
+        Bitmap b = base(0xFF1B2A55, 0xFF05070F);
+        Canvas c = new Canvas(b);
+        Path moon = new Path();
+        moon.addCircle(S * 0.47f, S * 0.5f, S * 0.24f, Path.Direction.CW);
+        Path cut = new Path();
+        cut.addCircle(S * 0.58f, S * 0.42f, S * 0.21f, Path.Direction.CW);
+        moon.op(cut, Path.Op.DIFFERENCE);
+        Paint m = new Paint(Paint.ANTI_ALIAS_FLAG);
+        m.setShader(new LinearGradient(0, S * 0.26f, 0, S * 0.74f, 0xFFFFF4C9, 0xFFF2C94C, Shader.TileMode.CLAMP));
+        c.drawPath(moon, m);
+        Paint st = new Paint(Paint.ANTI_ALIAS_FLAG);
+        st.setColor(0xFFFFFFFF);
+        c.drawCircle(S * 0.72f, S * 0.28f, S * 0.022f, st);
+        c.drawCircle(S * 0.8f, S * 0.5f, S * 0.014f, st);
+        c.drawCircle(S * 0.66f, S * 0.68f, S * 0.017f, st);
+        c.drawCircle(S * 0.28f, S * 0.24f, S * 0.012f, st);
+        return new BitmapDrawable(ctx.getResources(), b);
+    }
 }
