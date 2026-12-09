@@ -43,7 +43,7 @@ public class NightActivity extends Activity {
     private final Runnable drift = new Runnable() {
         @Override
         public void run() {
-            clock.animate().translationX(-rnd.nextInt(dp(60))).translationY(rnd.nextInt(dp(40)))
+            clock.animate().translationX(rnd.nextInt(dp(60)) - dp(30)).translationY(rnd.nextInt(dp(40)) - dp(20))
                     .setDuration(4000).start();
             handler.postDelayed(this, 10 * 60 * 1000L);
         }
@@ -66,12 +66,12 @@ public class NightActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         clock = new TextView(this);
-        clock.setTextColor(0xFF707070);
-        clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 46);
-        clock.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        clock.setTextColor(0xFF606060);
+        clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, getResources().getDisplayMetrics().heightPixels * 0.42f);
+        clock.setLetterSpacing(0.02f);
+        clock.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
         clock.setIncludeFontPadding(false);
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
-        cp.setMargins(0, dp(28), dp(40), 0);
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
         root.addView(clock, cp);
         setContentView(root);
         hideBars();
