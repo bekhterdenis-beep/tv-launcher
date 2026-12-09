@@ -43,6 +43,13 @@
             android:excludeFromRecents="true"
             android:theme="@style/VoiceTheme" />
 
+        <activity
+            android:name=".NightActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
         <service
             android:name=".NotifService"
             android:label="Dock: уведомления на экране"
