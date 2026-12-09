@@ -106,26 +106,6 @@ public class MainActivity extends Activity {
             "com.spocky.projengmenu", "dev.vardxn.puretv",
     };
 
-    /** Built-in catalogue of free looping videos (Pexels licence). {title, emoji, file, url} */
-    private static final String[][] CATALOG = {
-            {"Камин", "🔥", "fireplace_4k.mp4",
-                    "https://videos.pexels.com/video-files/11751758/11751758-uhd_3840_2160_25fps.mp4"},
-            {"Аквариум", "🐠", "aquarium_4k.mp4",
-                    "https://videos.pexels.com/video-files/11342036/11342036-uhd_3840_2160_30fps.mp4"},
-            {"Северное сияние", "🌌", "aurora_4k.mp4",
-                    "https://videos.pexels.com/video-files/5700940/5700940-uhd_3840_2160_25fps.mp4"},
-            {"Ночной город", "🌃", "city_night_4k.mp4",
-                    "https://videos.pexels.com/video-files/8951964/8951964-uhd_3840_2160_24fps.mp4"},
-            {"Горы в тумане", "⛰️", "misty_mountains_4k.mp4",
-                    "https://videos.pexels.com/video-files/12858363/12858363-uhd_3840_2160_30fps.mp4"},
-            {"Океан", "🌊", "ocean_4k.mp4",
-                    "https://videos.pexels.com/video-files/31013707/13255050_3840_2160_25fps.mp4"},
-            {"Дождь за окном", "🌧️", "rain_window_4k.mp4",
-                    "https://videos.pexels.com/video-files/36408448/15438817_3840_2160_30fps.mp4"},
-            {"Зимний лес", "❄️", "snowy_forest_4k.mp4",
-                    "https://videos.pexels.com/video-files/6647520/6647520-uhd_3840_2160_30fps.mp4"},
-    };
-
     private static final Locale RU = new Locale("ru");
     private static final int R_LABEL = 0x7f0f0001;
 
@@ -146,6 +126,12 @@ public class MainActivity extends Activity {
     private TextView tooltip;
     private boolean dockHidden = false;
     private boolean swallowUp = false;
+    private String wallCat = "Все";
+    private BaseAdapter wallAdapter;
+    private LinearLayout chipRow;
+    private TextView pictureClock;
+    private final Map<String, Integer> progress = new HashMap<>();
+    private static final Map<String, Drawable> ICON_CACHE = new HashMap<>();
     private GridView grid, wallGrid;
     private TextView pictureHint;
     private long weatherLoadedAt = 0;
@@ -167,6 +153,7 @@ public class MainActivity extends Activity {
         File file;
         String url;
         String fileName;
+        String cat;
         Bitmap thumb;
     }
 
@@ -184,6 +171,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(buildUi());
+        cleanupNon4k();
         loadApps();
         loadDock();
         renderDock();
@@ -261,13 +249,34 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    /** Only 4K wallpapers are kept: older Full HD downloads and broken partial files are removed. */
+    private void cleanupNon4k() {
+        File d = wallDir();
+        if (d == null) return;
+        File[] fs = d.listFiles();
+        if (fs == null) return;
+        for (File f : fs) {
+            String n = f.getName();
+            if (n.endsWith(".part") || !n.endsWith("_4k.mp4") || Catalog.byFile(n) == null) {
+                if (f.getAbsolutePath().equals(prefs().getString(KEY_VIDEO, ""))) prefs().edit().putString(KEY_VIDEO, "").apply();
+                f.delete();
+            }
+        }
+    }
+
     private void resetIdle() {
         handler.removeCallbacks(idleRunnable);
         handler.removeCallbacks(hideDockRunnable);
         if (resumed) {
-            handler.postDelayed(idleRunnable, IDLE_TO_PICTURE_MS);
+            handler.postDelayed(idleRunnable, pictureDelay());
             handler.postDelayed(hideDockRunnable, IDLE_TO_HIDE_DOCK_MS);
         }
+    }
+
+    /** With a live video set, the screen becomes a "painting" after one minute; otherwise after five. */
+    private long pictureDelay() {
+        String p = prefs().getString(KEY_VIDEO, "");
+        return !p.isEmpty() && new File(p).exists() ? 60 * 1000L : IDLE_TO_PICTURE_MS;
     }
 
     private boolean overlayOpen() {
@@ -281,6 +290,8 @@ public class MainActivity extends Activity {
         dockHidden = true;
         dockRow.animate().translationY(dockRow.getHeight() + dp(16)).setDuration(450)
                 .setInterpolator(new DecelerateInterpolator()).start();
+        bar.animate().translationY(-bar.getHeight() - dp(4)).setDuration(450)
+                .setInterpolator(new DecelerateInterpolator()).start();
         tooltip.animate().alpha(0f).setDuration(200).start();
     }
 
@@ -289,6 +300,7 @@ public class MainActivity extends Activity {
         dockHidden = false;
         dockRow.animate().translationY(0).setDuration(380).setInterpolator(new OvershootInterpolator(1.0f))
                 .withEndAction(this::magnify).start();
+        bar.animate().translationY(0).setDuration(300).setInterpolator(new DecelerateInterpolator()).start();
     }
 
     // ================================================================ UI
@@ -402,6 +414,15 @@ public class MainActivity extends Activity {
         hp.bottomMargin = dp(30);
         root.addView(pictureHint, hp);
 
+        // Apple TV style clock shown in picture mode; it drifts slightly every minute (burn-in care)
+        pictureClock = text(64, 0xE6FFFFFF, "sans-serif-thin");
+        pictureClock.setShadowLayer(dp(14), 0, dp(2), 0x99000000);
+        pictureClock.setAlpha(0f);
+        FrameLayout.LayoutParams pcp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        pcp.leftMargin = dp(60);
+        pcp.bottomMargin = dp(50);
+        root.addView(pictureClock, pcp);
+
         // Launchpad
         allAppsLayer = overlay("Все приложения");
         grid = overlayGrid(allAppsLayer, 7);
@@ -413,9 +434,55 @@ public class MainActivity extends Activity {
         root.addView(allAppsLayer, new FrameLayout.LayoutParams(-1, -1));
 
         // Live wallpapers gallery
-        wallLayer = overlay("Живые обои");
+        wallLayer = overlay("Живые обои · 4K");
+        LinearLayout wcol = (LinearLayout) wallLayer.findViewWithTag("col");
+        android.widget.HorizontalScrollView chipScroll = new android.widget.HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setClipToPadding(false);
+        chipScroll.setPadding(dp(80), 0, dp(80), dp(14));
+        chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (String cat : Catalog.CATEGORIES) {
+            TextView chip = text(17, Color.WHITE, "sans-serif-medium");
+            chip.setText(cat);
+            chip.setTag(cat);
+            chip.setPadding(dp(18), dp(8), dp(18), dp(8));
+            chip.setFocusable(true);
+            chip.setShadowLayer(0, 0, 0, 0);
+            chip.setOnFocusChangeListener((cv, has) -> {
+                if (has && !cat.equals(wallCat)) {
+                    wallCat = cat;
+                    refreshWalls(0);
+                }
+                styleChips();
+            });
+            chip.setOnClickListener(cv -> wallGrid.requestFocus());
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+            clp.rightMargin = dp(10);
+            chipRow.addView(chip, clp);
+        }
+        chipScroll.addView(chipRow);
+        wcol.addView(chipScroll, new LinearLayout.LayoutParams(-1, -2));
         wallGrid = overlayGrid(wallLayer, 4);
         wallGrid.setOnItemClickListener((p, v, pos, id) -> onWallClick((Wall) p.getItemAtPosition(pos)));
+        wallGrid.setOnItemLongClickListener((p, v, pos, id) -> {
+            Wall w = (Wall) p.getItemAtPosition(pos);
+            if (w.kind != 1) return false;
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(w.title)
+                    .setItems(new String[]{"Удалить ролик с телевизора", "Отмена"}, (d, which) -> {
+                        if (which != 0) return;
+                        if (w.file.getAbsolutePath().equals(prefs().getString(KEY_VIDEO, ""))) {
+                            prefs().edit().putString(KEY_VIDEO, "").apply();
+                            startVideo();
+                        }
+                        w.file.delete();
+                        refreshWalls(pos);
+                        Toast.makeText(this, "Удалено", Toast.LENGTH_SHORT).show();
+                    })
+                    .show();
+            return true;
+        });
         root.addView(wallLayer, new FrameLayout.LayoutParams(-1, -1));
 
         // Dock editor
@@ -674,9 +741,9 @@ public class MainActivity extends Activity {
         sep.setFocusable(false);
         dockRow.addView(sep);
 
-        addSystemItem("Живые обои", "🎞️", 0xFF7A4FD8, size, this::openWalls);
-        addSystemItem("Все приложения", "▦", 0xFF3A7BFF, size, this::openAllApps);
-        addSystemItem("Настройки", "⚙", 0xFF8E8E93, size, this::settingsMenu);
+        addSystemItem("Живые обои", IconFactory.wallpapers(this), size, this::openWalls);
+        addSystemItem("Все приложения", IconFactory.allApps(this), size, this::openAllApps);
+        addSystemItem("Настройки", IconFactory.settings(this), size, this::settingsMenu);
 
         if (focusedIndex >= 0) {
             int i = Math.min(focusedIndex, dockRow.getChildCount() - 1);
@@ -687,8 +754,8 @@ public class MainActivity extends Activity {
         dockRow.post(this::magnify);
     }
 
-    private void addSystemItem(String label, String glyph, int color, int size, Runnable action) {
-        View v = dockItem(label, null, glyph, color, size);
+    private void addSystemItem(String label, Drawable icon, int size, Runnable action) {
+        View v = dockItem(label, icon, null, 0, size);
         v.setOnClickListener(x -> {
             bounce(x);
             handler.postDelayed(action, 180);
@@ -908,59 +975,103 @@ public class MainActivity extends Activity {
     }
 
     private String titleFor(File f) {
-        for (String[] c : CATALOG) if (c[2].equals(f.getName())) return c[1] + "  " + c[0];
+        String[] c = Catalog.byFile(f.getName());
+        if (c != null) return c[2] + "  " + c[1];
         String n = f.getName();
         int dot = n.lastIndexOf('.');
         return dot > 0 ? n.substring(0, dot) : n;
     }
 
     private List<Wall> buildWalls() {
-        List<Wall> list = new ArrayList<>();
+        List<Wall> all = new ArrayList<>();
         Wall pic = new Wall();
         pic.kind = 5;
+        pic.cat = "*";
         pic.title = "Включить картину";
         pic.emoji = "🖼️";
-        list.add(pic);
+        all.add(pic);
         Wall m = new Wall();
         m.kind = 0;
+        m.cat = "*";
         m.title = "Горы (без видео)";
         m.emoji = "⛰️";
-        list.add(m);
+        all.add(m);
         Set<String> have = new HashSet<>();
+        List<Wall> videos = new ArrayList<>();
         for (File f : videoFiles()) {
             Wall w = new Wall();
             w.kind = 1;
             w.file = f;
             w.title = titleFor(f);
+            String[] c = Catalog.byFile(f.getName());
+            w.cat = c != null ? c[0] : "Свои";
             have.add(f.getName());
-            list.add(w);
+            videos.add(w);
         }
-        for (String[] c : CATALOG) {
-            if (have.contains(c[2])) continue;
+        for (String[] c : Catalog.ITEMS) {
+            if (have.contains(c[3])) {
+                for (Wall w : videos) if (w.file.getName().equals(c[3])) all.add(w);
+                continue;
+            }
             Wall w = new Wall();
             w.kind = 2;
-            w.title = c[0];
-            w.emoji = c[1];
-            w.fileName = c[2];
-            w.url = c[3];
-            list.add(w);
+            w.cat = c[0];
+            w.title = c[1];
+            w.emoji = c[2];
+            w.fileName = c[3];
+            w.url = Catalog.BASE + c[4];
+            all.add(w);
         }
+        for (Wall w : videos) if ("Свои".equals(w.cat)) all.add(w);
         Wall s = new Wall();
         s.kind = 3;
-        s.emoji = prefs().getBoolean(KEY_SOUND, false) ? "🔊" : "🔇";
-        s.title = prefs().getBoolean(KEY_SOUND, false) ? "Звук в картине: вкл" : "Звук в картине: выкл";
-        list.add(s);
+        s.cat = "*";
+        s.emoji = prefs().getBoolean(KEY_SOUND, true) ? "🔊" : "🔇";
+        s.title = prefs().getBoolean(KEY_SOUND, true) ? "Звук в картине: вкл" : "Звук в картине: выкл";
+        all.add(s);
         Wall a = new Wall();
         a.kind = 4;
+        a.cat = "*";
         a.emoji = "⏱️";
-        a.title = prefs().getBoolean(KEY_AUTO, true) ? "Картина через 5 мин: вкл" : "Картина через 5 мин: выкл";
-        list.add(a);
-        return list;
+        a.title = prefs().getBoolean(KEY_AUTO, true) ? "Авто-картина: вкл (1 мин с видео)" : "Авто-картина: выкл";
+        all.add(a);
+
+        if ("Все".equals(wallCat)) return all;
+        List<Wall> out = new ArrayList<>();
+        for (Wall w : all) {
+            if ("Загруженные".equals(wallCat) ? w.kind == 1 : wallCat.equals(w.cat)) out.add(w);
+        }
+        return out;
+    }
+
+    private void styleChips() {
+        if (chipRow == null) return;
+        for (int i = 0; i < chipRow.getChildCount(); i++) {
+            TextView c = (TextView) chipRow.getChildAt(i);
+            boolean sel = wallCat.equals(c.getTag());
+            boolean foc = c.isFocused();
+            GradientDrawable g = new GradientDrawable();
+            g.setCornerRadius(dp(18));
+            g.setColor(sel ? 0xFFF2F2F7 : foc ? 0x55FFFFFF : 0x22FFFFFF);
+            c.setBackground(g);
+            c.setTextColor(sel ? 0xFF1C1C1E : Color.WHITE);
+            c.animate().scaleX(foc ? 1.1f : 1f).scaleY(foc ? 1.1f : 1f).setDuration(150).start();
+        }
+    }
+
+    private int downloadedCount() {
+        int n = 0;
+        for (File f : videoFiles()) n++;
+        return n;
     }
 
     private void openWalls() {
+        wallCat = "Все";
+        styleChips();
         refreshWalls(0);
         showOverlay(wallLayer, wallGrid);
+        Toast.makeText(this, "Загружено роликов: " + downloadedCount() + " из " + Catalog.ITEMS.length
+                + "  ·  ▲ — категории", Toast.LENGTH_LONG).show();
     }
 
     private void closeWalls() {
@@ -970,7 +1081,7 @@ public class MainActivity extends Activity {
     private void refreshWalls(int select) {
         final List<Wall> list = buildWalls();
         final String current = prefs().getString(KEY_VIDEO, "");
-        wallGrid.setAdapter(new BaseAdapter() {
+        wallAdapter = new BaseAdapter() {
             @Override public int getCount() { return list.size(); }
             @Override public Object getItem(int i) { return list.get(i); }
             @Override public long getItemId(int i) { return i; }
@@ -1002,18 +1113,47 @@ public class MainActivity extends Activity {
                     e.setText(w.emoji);
                     frame.addView(e, new FrameLayout.LayoutParams(-1, -1));
                 }
-                if (w.kind == 2) {
+                if (w.kind == 1 || w.kind == 2) {
+                    // status badge: what is on the TV and what is not
                     TextView tag = text(13, Color.WHITE, "sans-serif-medium");
-                    boolean busy = downloading.contains(w.fileName);
-                    tag.setText(busy ? "Скачивается…" : "⬇  Скачать");
+                    tag.setShadowLayer(0, 0, 0, 0);
+                    int pillColor;
+                    if (w.kind == 1 && selected) {
+                        tag.setText("▶  Сейчас на экране");
+                        pillColor = 0xE60A84FF;
+                    } else if (w.kind == 1) {
+                        tag.setText("✓  Загружено");
+                        pillColor = 0xE628A745;
+                    } else if (downloading.contains(w.fileName)) {
+                        Integer pr = progress.get(w.fileName);
+                        tag.setText(pr == null || pr < 0 ? "⏳  Загрузка…" : "⏳  Загрузка " + pr + "%");
+                        pillColor = 0xE6FF9F0A;
+                    } else {
+                        tag.setText("⬇  Скачать");
+                        pillColor = 0xB3000000;
+                    }
                     tag.setPadding(dp(10), dp(4), dp(10), dp(4));
                     GradientDrawable pill = new GradientDrawable();
-                    pill.setColor(0x99000000);
+                    pill.setColor(pillColor);
                     pill.setCornerRadius(dp(10));
                     tag.setBackground(pill);
-                    FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
-                    tp.setMargins(0, 0, dp(8), dp(8));
+                    FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+                    tp.setMargins(dp(8), dp(8), 0, 0);
                     frame.addView(tag, tp);
+
+                    TextView q = text(12, Color.WHITE, "sans-serif-medium");
+                    q.setShadowLayer(0, 0, 0, 0);
+                    q.setText("4K");
+                    q.setPadding(dp(8), dp(3), dp(8), dp(3));
+                    GradientDrawable qb = new GradientDrawable();
+                    qb.setColor(0x99000000);
+                    qb.setStroke(dp(1), 0x99FFFFFF);
+                    qb.setCornerRadius(dp(6));
+                    q.setBackground(qb);
+                    FrameLayout.LayoutParams qp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+                    qp.setMargins(0, 0, dp(8), dp(8));
+                    frame.addView(q, qp);
+                    if (w.kind == 2) frame.setAlpha(downloading.contains(w.fileName) ? 1f : 0.75f);
                 }
                 cell.addView(frame, new LinearLayout.LayoutParams(dp(280), dp(158)));
                 TextView t = text(16, Color.WHITE, "sans-serif");
@@ -1025,7 +1165,8 @@ public class MainActivity extends Activity {
                 cell.addView(t, new LinearLayout.LayoutParams(-1, -2));
                 return cell;
             }
-        });
+        };
+        wallGrid.setAdapter(wallAdapter);
         wallGrid.setSelection(Math.max(0, Math.min(select, list.size() - 1)));
     }
 
@@ -1067,7 +1208,7 @@ public class MainActivity extends Activity {
                 refreshWalls(pos);
                 break;
             case 3:
-                prefs().edit().putBoolean(KEY_SOUND, !prefs().getBoolean(KEY_SOUND, false)).apply();
+                prefs().edit().putBoolean(KEY_SOUND, !prefs().getBoolean(KEY_SOUND, true)).apply();
                 refreshWalls(pos);
                 break;
             case 4:
@@ -1108,10 +1249,25 @@ public class MainActivity extends Activity {
                     }
                     break;
                 }
+                long total = c.getContentLengthLong();
                 try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(part)) {
-                    byte[] buf = new byte[64 * 1024];
+                    byte[] buf = new byte[128 * 1024];
                     int n;
-                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    long got = 0, lastUi = 0;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        got += n;
+                        long now = SystemClock.uptimeMillis();
+                        if (total > 0 && now - lastUi > 1000) {
+                            lastUi = now;
+                            final int pct = (int) (got * 100 / total);
+                            handler.post(() -> {
+                                progress.put(w.fileName, pct);
+                                if (wallAdapter != null && wallLayer.getVisibility() == View.VISIBLE)
+                                    wallAdapter.notifyDataSetChanged();
+                            });
+                        }
+                    }
                 }
                 ok = part.length() > 100_000 && part.renameTo(done);
             } catch (Exception ignored) {
@@ -1120,6 +1276,7 @@ public class MainActivity extends Activity {
             final boolean fok = ok;
             handler.post(() -> {
                 downloading.remove(w.fileName);
+                progress.remove(w.fileName);
                 if (fok) {
                     prefs().edit().putString(KEY_VIDEO, done.getAbsolutePath()).apply();
                     startVideo();
@@ -1176,10 +1333,28 @@ public class MainActivity extends Activity {
         }
     }
 
+    private android.animation.ValueAnimator volumeAnim;
+
+    /** Sound only in picture mode, gently faded in over a few seconds. */
     private void applyVolume() {
         if (player == null) return;
-        float v = pictureMode && prefs().getBoolean(KEY_SOUND, false) ? 1f : 0f;
-        player.setVolume(v, v);
+        if (volumeAnim != null) volumeAnim.cancel();
+        boolean on = pictureMode && prefs().getBoolean(KEY_SOUND, true);
+        if (!on) {
+            player.setVolume(0f, 0f);
+            return;
+        }
+        final MediaPlayer mp = player;
+        volumeAnim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        volumeAnim.setDuration(5000);
+        volumeAnim.addUpdateListener(an -> {
+            float v = (float) an.getAnimatedValue();
+            try {
+                if (mp == player) mp.setVolume(v, v);
+            } catch (Exception ignored) {
+            }
+        });
+        volumeAnim.start();
     }
 
     /** Centre-crop the video to fill the screen (the SurfaceView is sized past the edges). */
@@ -1209,6 +1384,8 @@ public class MainActivity extends Activity {
                 .setInterpolator(new DecelerateInterpolator()).start();
         pictureHint.animate().alpha(1f).setDuration(600).withEndAction(() ->
                 pictureHint.animate().alpha(0f).setStartDelay(2500).setDuration(1200).start()).start();
+        updatePictureClock();
+        pictureClock.animate().alpha(1f).setStartDelay(1500).setDuration(1500).start();
         applyVolume();
     }
 
@@ -1222,6 +1399,8 @@ public class MainActivity extends Activity {
                 .setInterpolator(new OvershootInterpolator(0.9f)).start();
         pictureHint.animate().cancel();
         pictureHint.setAlpha(0f);
+        pictureClock.animate().cancel();
+        pictureClock.animate().alpha(0f).setStartDelay(0).setDuration(250).start();
         applyVolume();
         focusDock();
     }
@@ -1284,11 +1463,13 @@ public class MainActivity extends Activity {
                 App a = new App();
                 a.pkg = pkg;
                 a.label = String.valueOf(ri.loadLabel(pm));
-                try {
-                    a.icon = pm.getApplicationIcon(pkg);
-                } catch (PackageManager.NameNotFoundException e) {
-                    a.icon = ri.loadIcon(pm);
+                Drawable cached = ICON_CACHE.get(pkg);
+                if (cached == null) {
+                    cached = IconFactory.appIcon(this, ri);
+                    if (cached == null) cached = ri.loadIcon(pm);
+                    ICON_CACHE.put(pkg, cached);
                 }
+                a.icon = cached;
                 found.put(pkg, a);
             }
         }
@@ -1366,8 +1547,26 @@ public class MainActivity extends Activity {
     private void tickClock() {
         String d = new SimpleDateFormat("EE d MMM  HH:mm", RU).format(new Date()).replace(".", "");
         clock.setText(d.substring(0, 1).toUpperCase(RU) + d.substring(1));
+        if (pictureMode) updatePictureClock();
         long delay = 60_000 - (System.currentTimeMillis() % 60_000) + 50;
         handler.postDelayed(this::tickClock, delay);
+    }
+
+    private final Random drift = new Random();
+
+    private void updatePictureClock() {
+        Date now = new Date();
+        String day = new SimpleDateFormat("EEEE, d MMMM", RU).format(now);
+        CharSequence w = weatherLine.getText();
+        String extra = day.substring(0, 1).toUpperCase(RU) + day.substring(1)
+                + (w != null && w.length() > 0 ? "\n" + w : "");
+        android.text.SpannableString s = new android.text.SpannableString(
+                new SimpleDateFormat("HH:mm", RU).format(now) + "\n" + extra);
+        int cut = s.toString().indexOf('\n');
+        s.setSpan(new android.text.style.RelativeSizeSpan(0.3f), cut, s.length(), 0);
+        pictureClock.setText(s);
+        pictureClock.setTranslationX(drift.nextInt(dp(40)));
+        pictureClock.setTranslationY(-drift.nextInt(dp(30)));
     }
 
     private void loadWeather() {
