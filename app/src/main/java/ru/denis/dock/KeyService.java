@@ -193,6 +193,7 @@ public class KeyService extends AccessibilityService {
 
     /** A notification card in the top-right corner, over any app or film. */
     void showMessage(String app, Drawable appIcon, Drawable avatar, String title, String text, String account) {
+        if (NightActivity.active) return; // keep the bedroom dark
         handler.post(() -> {
             if (msgStack == null) {
                 msgStack = new LinearLayout(this);
