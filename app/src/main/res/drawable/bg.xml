@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- macOS-like dusk gradient -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:type="linear"
+        android:angle="315"
+        android:startColor="#FF1B2A4E"
+        android:centerColor="#FF4A2C6B"
+        android:endColor="#FFB0526E" />
+</shape>
