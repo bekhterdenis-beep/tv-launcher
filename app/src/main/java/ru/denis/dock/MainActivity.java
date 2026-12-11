@@ -220,6 +220,7 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         loadApps();
+        loadDock();
         renderDock();
         if (System.currentTimeMillis() - weatherLoadedAt > 20 * 60 * 1000L) loadWeather();
         if (!overlayOpen()) focusDock();
@@ -898,14 +899,65 @@ public class MainActivity extends Activity {
     // ================================================================ settings & dock editor
 
     private void settingsMenu() {
-        String[] items = {"Настройки телевизора", "Настроить док", "Живые обои и картина"};
+        int alarm = getSharedPreferences(NightActivity.PREFS, MODE_PRIVATE).getInt(NightActivity.KEY_SUNRISE, -1);
+        boolean smart = getSharedPreferences("screen", MODE_PRIVATE).getBoolean("smart_sleep", true);
+        String[] items = {
+                "Настройки телевизора",
+                "Настроить док",
+                "Живые обои и картина",
+                "⏰  Будильник-рассвет: " + (alarm < 0 ? "выкл" : String.format(Locale.US, "%02d:%02d", alarm / 60, alarm % 60)),
+                "😴  Умный сон: " + (smart ? "вкл" : "выкл"),
+                "📱  Пульт в телефоне",
+        };
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Настройки")
                 .setItems(items, (d, which) -> {
                     if (which == 0) openSettings();
                     else if (which == 1) openEditor();
-                    else openWalls();
+                    else if (which == 2) openWalls();
+                    else if (which == 3) sunriseMenu();
+                    else if (which == 4) {
+                        getSharedPreferences("screen", MODE_PRIVATE).edit().putBoolean("smart_sleep", !smart).apply();
+                        Toast.makeText(this, !smart ? "Умный сон включён: после 22:00, если 30 минут не нажимать кнопки во время фильма, звук плавно стихнет и включатся ночные часы"
+                                : "Умный сон выключен", Toast.LENGTH_LONG).show();
+                    } else phoneRemoteInfo();
                 })
+                .show();
+    }
+
+    private void sunriseMenu() {
+        final List<Integer> values = new ArrayList<>();
+        final List<String> labels = new ArrayList<>();
+        values.add(-1);
+        labels.add("Выключен");
+        for (int m = 5 * 60; m <= 10 * 60; m += 15) {
+            values.add(m);
+            labels.add(String.format(Locale.US, "%02d:%02d", m / 60, m % 60));
+        }
+        int cur = getSharedPreferences(NightActivity.PREFS, MODE_PRIVATE).getInt(NightActivity.KEY_SUNRISE, -1);
+        int checked = Math.max(0, values.indexOf(cur));
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Будильник-рассвет")
+                .setSingleChoiceItems(labels.toArray(new String[0]), checked, (d, which) -> {
+                    int v = values.get(which);
+                    getSharedPreferences(NightActivity.PREFS, MODE_PRIVATE).edit().putInt(NightActivity.KEY_SUNRISE, v).apply();
+                    d.dismiss();
+                    Toast.makeText(this, v < 0 ? "Будильник выключен"
+                            : "Вечером включите «Ночь». За 30 минут до " + labels.get(which)
+                            + " экран начнёт светлеть, как рассвет, а в " + labels.get(which) + " — доброе утро и мягкие колокольчики",
+                            Toast.LENGTH_LONG).show();
+                })
+                .show();
+    }
+
+    private void phoneRemoteInfo() {
+        String url = "http://" + HomeServer.address() + ":" + HomeServer.PORT;
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Пульт в телефоне")
+                .setMessage("Откройте на телефоне (в той же Wi-Fi сети):\n\n" + url
+                        + "\n\nНа iPhone: Поделиться → «На экран Домой» — появится иконка пульта, как приложение."
+                        + "\n\nМожно отправлять ссылки с YouTube прямо на телевизор.")
+                .setPositiveButton("OK", null)
                 .show();
     }
 
@@ -1539,6 +1591,12 @@ public class MainActivity extends Activity {
             saveDock();
         } else if (!saved.isEmpty()) {
             for (String p : saved.split(",")) if (!p.isEmpty()) dock.add(p);
+        }
+        if (!prefs().getBoolean("music_added", false) && apps.containsKey("ru.yandex.music")) {
+            int k = dock.indexOf("ru.kinopoisk.tv");
+            if (!dock.contains("ru.yandex.music")) dock.add(k >= 0 ? k + 1 : dock.size(), "ru.yandex.music");
+            prefs().edit().putBoolean("music_added", true).apply();
+            saveDock();
         }
         if (!prefs().getBoolean("night_added", false)) {
             int z = dock.indexOf("mobi.zona");
