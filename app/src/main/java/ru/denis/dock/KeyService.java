@@ -13,6 +13,12 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.Calendar;
+import java.util.Map;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -81,6 +87,7 @@ public class KeyService extends AccessibilityService {
         current = prefs().getInt("preset", 0);
         addFilter();
         apply(current, false);
+        startExtras();
     }
 
     private SharedPreferences prefs() {
@@ -93,6 +100,7 @@ public class KeyService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent e) {
+        if (e.getAction() == KeyEvent.ACTION_DOWN) touched();
         Log.d(TAG, "key code=" + e.getKeyCode() + " scan=" + e.getScanCode() + " action=" + e.getAction());
         boolean mic = e.getScanCode() == SCAN_MIC || e.getKeyCode() == KeyEvent.KEYCODE_VOICE_ASSIST
                 || e.getKeyCode() == KeyEvent.KEYCODE_SEARCH;
@@ -391,6 +399,318 @@ public class KeyService extends AccessibilityService {
         }
     }
 
+
+    // ================================================================ smart sleep + phone remote
+
+    private HomeServer server;
+    private long lastKeyAt = SystemClock.uptimeMillis();
+    private boolean sleepWarn = false;
+    private View warnCard;
+    private int savedVol = -1;
+    private ValueAnimator volFade;
+
+    private final Runnable sleepCheck = new Runnable() {
+        @Override
+        public void run() {
+            checkSleep();
+            handler.postDelayed(this, 60000);
+        }
+    };
+
+    private AudioManager audio() {
+        return (AudioManager) getSystemService(AUDIO_SERVICE);
+    }
+
+    private void startExtras() {
+        if (server == null) {
+            server = new HomeServer(this::onHttp);
+            server.start();
+        }
+        handler.removeCallbacks(sleepCheck);
+        handler.postDelayed(sleepCheck, 60000);
+    }
+
+    /** Fell asleep in front of a film: late evening, sound playing, no button for 30 minutes. */
+    private void checkSleep() {
+        if (sleepWarn || NightActivity.active) return;
+        if (!prefs().getBoolean("smart_sleep", true)) return;
+        int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        if (!(h >= 22 || h < 6)) return;
+        AudioManager am = audio();
+        if (!am.isMusicActive()) return;
+        if (SystemClock.uptimeMillis() - lastKeyAt < 30 * 60000L) return;
+        startSleepWarn(am);
+    }
+
+    private void startSleepWarn(AudioManager am) {
+        sleepWarn = true;
+        savedVol = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(28), dp(20), dp(28), dp(20));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xE6141824);
+        bg.setCornerRadius(dp(22));
+        card.setBackground(bg);
+        TextView t1 = new TextView(this);
+        t1.setText("😴  Похоже, вы уснули");
+        t1.setTextColor(Color.WHITE);
+        t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        t1.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        TextView t2 = new TextView(this);
+        t2.setText("Через минуту выключу звук и включу ночные часы.\nНажмите любую кнопку, чтобы смотреть дальше.");
+        t2.setTextColor(0xB3FFFFFF);
+        t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        t2.setPadding(0, dp(8), 0, 0);
+        card.addView(t1);
+        card.addView(t2);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.y = dp(60);
+        try {
+            wm.addView(card, lp);
+            warnCard = card;
+            card.setAlpha(0f);
+            card.animate().alpha(1f).setDuration(500).start();
+        } catch (Exception ex) {
+            Log.w(TAG, "warn", ex);
+        }
+        final int from = savedVol;
+        volFade = ValueAnimator.ofInt(from, 0);
+        volFade.setDuration(60000);
+        volFade.addUpdateListener(a -> {
+            if (sleepWarn) am.setStreamVolume(AudioManager.STREAM_MUSIC, (Integer) a.getAnimatedValue(), 0);
+        });
+        volFade.addListener(new android.animation.AnimatorListenerAdapter() {
+            private boolean cancelled;
+
+            @Override
+            public void onAnimationCancel(android.animation.Animator animation) {
+                cancelled = true;
+            }
+
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (!cancelled && sleepWarn) finishSleep(am);
+            }
+        });
+        volFade.start();
+    }
+
+    private void removeWarn() {
+        if (warnCard != null) {
+            try {
+                wm.removeView(warnCard);
+            } catch (Exception ignored) {
+            }
+            warnCard = null;
+        }
+    }
+
+    private void finishSleep(AudioManager am) {
+        sleepWarn = false;
+        removeWarn();
+        mediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE);
+        Intent i = new Intent(this, NightActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+        final int v = savedVol;
+        handler.postDelayed(() -> am.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0), 3000);
+    }
+
+    private void cancelSleep() {
+        sleepWarn = false;
+        if (volFade != null) volFade.cancel();
+        removeWarn();
+        if (savedVol >= 0) audio().setStreamVolume(AudioManager.STREAM_MUSIC, savedVol, 0);
+    }
+
+    private void mediaKey(int code) {
+        AudioManager am = audio();
+        am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+        am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+    }
+
+    private void touched() {
+        lastKeyAt = SystemClock.uptimeMillis();
+        if (sleepWarn) cancelSleep();
+    }
+
+    private String onHttp(String path, Map<String, String> q) {
+        handler.post(this::touched);
+        switch (path) {
+            case "/k": {
+                String c = q.get("c");
+                handler.post(() -> remoteKey(c == null ? "" : c));
+                return "ok";
+            }
+            case "/preset": {
+                int p = 0;
+                try {
+                    p = Integer.parseInt(q.get("i"));
+                } catch (Exception ignored) {
+                }
+                final int fp = p;
+                handler.post(() -> setPreset(fp));
+                return "Режим: " + NAME[Math.max(0, Math.min(NAME.length - 1, p))];
+            }
+            case "/night":
+                handler.post(() -> {
+                    Intent i = new Intent(this, NightActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                });
+                return "Ночь 🌙";
+            case "/open": {
+                String app = q.get("app");
+                handler.post(() -> openApp("music".equals(app) ? "ru.yandex.music" : "com.google.android.youtube.tv"));
+                return "ok";
+            }
+            case "/send":
+                return send(q.containsKey("body") ? q.get("body") : q.get("t"));
+            default:
+                return "?";
+        }
+    }
+
+    private void openApp(String pkg) {
+        Intent i = getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
+        if (i == null) i = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) return;
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+    }
+
+    private String send(String raw) {
+        if (raw == null) return "Пусто";
+        String t = raw.trim();
+        if (t.isEmpty()) return "Пусто";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?:youtu\\.be/|v=|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{11})").matcher(t);
+        if (m.find()) {
+            String id = m.group(1);
+            handler.post(() -> {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=" + id));
+                i.setPackage("com.google.android.youtube.tv");
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    startActivity(i);
+                } catch (Exception e) {
+                    i.setPackage(null);
+                    startActivity(i);
+                }
+            });
+            return "▶️ Включаю на телеке";
+        }
+        if (t.startsWith("http://") || t.startsWith("https://")) {
+            handler.post(() -> {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(t));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    startActivity(i);
+                } catch (Exception ignored) {
+                }
+            });
+            return "Открываю ссылку";
+        }
+        handler.post(() -> {
+            if (!typeIntoFocused(t)) {
+                Intent i = new Intent(Intent.ACTION_SEARCH);
+                i.setPackage("com.google.android.youtube.tv");
+                i.putExtra("query", t);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    startActivity(i);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+        return "🔎 " + t;
+    }
+
+    private AccessibilityNodeInfo focused() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return null;
+        AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        if (f == null) f = firstFocusable(root, 0);
+        return f;
+    }
+
+    private AccessibilityNodeInfo firstFocusable(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 30) return null;
+        if (n.isFocusable() && n.isVisibleToUser()) return n;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo r = firstFocusable(n.getChild(i), depth + 1);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    private boolean typeIntoFocused(String text) {
+        AccessibilityNodeInfo f = focused();
+        if (f == null || !f.isEditable()) return false;
+        Bundle b = new Bundle();
+        b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        return f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b);
+    }
+
+    private void remoteKey(String c) {
+        AudioManager am = audio();
+        switch (c) {
+            case "back":
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                return;
+            case "home":
+                performGlobalAction(GLOBAL_ACTION_HOME);
+                return;
+            case "volup":
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                return;
+            case "voldown":
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                return;
+            case "mute":
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI);
+                return;
+            case "play":
+                mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                return;
+            default:
+                break;
+        }
+        AccessibilityNodeInfo f = focused();
+        if (f == null) return;
+        if (c.equals("ok")) {
+            AccessibilityNodeInfo n = f;
+            for (int i = 0; i < 6 && n != null; i++) {
+                if (n.isClickable() && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+                n = n.getParent();
+            }
+            return;
+        }
+        int dir = c.equals("up") ? View.FOCUS_UP : c.equals("down") ? View.FOCUS_DOWN
+                : c.equals("left") ? View.FOCUS_LEFT : View.FOCUS_RIGHT;
+        if (!f.isFocused()) {
+            f.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            return;
+        }
+        AccessibilityNodeInfo next = f.focusSearch(dir);
+        if (next != null && next.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) return;
+        AccessibilityNodeInfo p = f.getParent();
+        for (int i = 0; i < 8 && p != null; i++) {
+            if (p.isScrollable()) {
+                p.performAction(dir == View.FOCUS_UP || dir == View.FOCUS_LEFT
+                        ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+                return;
+            }
+            p = p.getParent();
+        }
+    }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
     }
@@ -402,6 +722,8 @@ public class KeyService extends AccessibilityService {
     @Override
     public void onDestroy() {
         instance = null;
+        if (server != null) server.stop();
+        handler.removeCallbacks(sleepCheck);
         try {
             if (filter != null) wm.removeView(filter);
         } catch (Exception ignored) {
